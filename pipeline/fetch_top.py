@@ -28,6 +28,17 @@ def path_for(day):
     return RAW / f"{day.year}" / f"{day:%m-%d}.json.gz"
 
 
+DEADLINE = float("inf")  # set in main(); retries never wait past it
+
+
+def wait(seconds):
+    """Sleep, but never past the run's deadline."""
+    left = DEADLINE - time.time()
+    if left <= 0:
+        raise RuntimeError("time budget used up")
+    time.sleep(min(seconds, left))
+
+
 def get_top(day, access, session):
     """Top-1000 list for one day and one access method, or None if not published."""
     url = API.format(access=access, y=day.year, m=day.month, d=day.day)
@@ -38,7 +49,7 @@ def get_top(day, access, session):
         if r.status_code == 404 and "too many requests" not in r.text.lower():
             return None                    # day not published yet
         # 429, or Wikimedia's throttling page served as a 404: wait as long as asked
-        time.sleep(float(r.headers.get("Retry-After") or 5 * 2 ** min(attempt, 4)))
+        wait(float(r.headers.get("Retry-After") or 5 * 2 ** min(attempt, 4)))
     raise RuntimeError(f"{r.status_code} for {url}")
 
 
@@ -91,7 +102,8 @@ def main():
     if args.newest_first:
         days.reverse()
     days = [d for d in days if needs(d) is not None]
-    deadline = time.time() + args.max_minutes * 60
+    global DEADLINE
+    deadline = DEADLINE = time.time() + args.max_minutes * 60
 
     def job(d):
         if time.time() > deadline:

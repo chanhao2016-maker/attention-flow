@@ -213,8 +213,8 @@ function renderRadar() {
   svg.append('text').attr('x', W - M.r).attr('y', H - 6).attr('text-anchor', 'end').text('影响 →');
   svg.append('text').attr('x', M.l).attr('y', M.t - 2).text('注意力 ↑');
   const tip = d3.select(box).append('div').attr('class', 'tip');
-  svg.append('g').selectAll('circle').data(s).join('circle').attr('cx', (d) => x(d.impact)).attr('cy', (d) => y(d.attention)).attr('r', 6)
-    .attr('fill', (d) => d.underestimated ? 'var(--heat)' : 'var(--calm)').attr('stroke', 'var(--bg)').style('cursor', 'pointer')
+  svg.append('g').selectAll('circle').data(s).join('circle').attr('cx', (d) => x(d.impact)).attr('cy', (d) => y(d.attention)).attr('r', (d) => d.underestimated ? 6 : 3.5)
+    .attr('fill', (d) => d.underestimated ? 'var(--heat)' : 'var(--calm)').attr('fill-opacity', (d) => d.underestimated ? 1 : .45).attr('stroke', (d) => d.underestimated ? 'var(--bg)' : 'none').style('cursor', 'pointer')
     .on('pointerenter', (e, d) => { const [px, py] = d3.pointer(e, box); tip.style('opacity', 1).style('left', Math.min(px + 12, W - 290) + 'px').style('top', (py + 10) + 'px').text(`${title(d.story)} · ${d.n_events} 个事件 · 浏览 ${short(d.views_window)}`); })
     .on('pointerleave', () => tip.style('opacity', 0)).on('click', (e, d) => openStory(d.story));
 
@@ -255,9 +255,9 @@ async function openStory(name) {
 // ---------- ABOUT ----------
 function renderHealth() {
   const h = state.health;
-  const lbl = {wikipedia_top: '维基热榜', current_events: '现实事件', story_views: '故事条目浏览量', bot_filter_days: '机器人过滤', google_trends: 'Google 热搜'};
+  const lbl = {wikipedia_top: '维基热榜', current_events: '现实事件', story_views: '故事条目浏览量', stories_scored: '已评分的故事', stories_waiting: '等待浏览量数据的故事', bot_filter_days: '机器人过滤', google_trends: 'Google 热搜'};
   $('#health').replaceChildren(...h.sources.map((s) => el('div', {}, el('span', {class: 'muted small'}, lbl[s.source] || s.source),
-    el('b', {class: 'num'}, nf.format(s.units)), el('span', {class: 'small'}, ({days: '天', articles: '个条目', snapshots: '次快照'})[s.unit] || s.unit),
+    el('b', {class: 'num'}, nf.format(s.units)), el('span', {class: 'small'}, ({days: '天', articles: '个条目', snapshots: '次快照', stories: '个故事'})[s.unit] || s.unit),
     el('div', {class: 'muted small'}, [s.first, s.last].filter(Boolean).map((x) => x.slice(0, 10)).join(' → ')))));
 }
 

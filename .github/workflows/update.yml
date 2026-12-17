@@ -1,11 +1,10 @@
 # Runs the whole pipeline on GitHub's servers and publishes the site to GitHub Pages.
 #
-#   every hour : Google trending searches snapshot
-#                + a slice of the 2015 backfill (top lists, Current events, story views)
-#   06:23 UTC  : the same, plus yesterday's Wikipedia data (published around 01:00-05:00 UTC)
+#   every hour : 1) recent data (Google trends snapshot, last 7 days of Wikipedia) -> build -> deploy
+#                2) then a time-boxed slice of the 2015 backfill, committed for the next run
 #
-# Each run fetches for a limited time, commits the raw data it got, rebuilds and deploys.
-# The backfill therefore completes itself over a few days, with no one watching.
+# The site is refreshed within minutes of each run starting, and the backfill
+# completes itself over a few days, with no one watching.
 name: update
 
 on:
@@ -33,7 +32,7 @@ env:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -47,19 +46,20 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      # 1) the present first: recent days only, so the site updates within minutes
       - name: Google trending searches (hourly snapshot)
         run: python pipeline/fetch_trends.py
 
-      - name: Wikipedia top 1000 (recent days + backfill slice)
-        run: python pipeline/fetch_top.py --since 2015-07-01 --newest-first --max-minutes "$MINUTES"
+      - name: Wikipedia top 1000 (last 7 days)
+        run: python pipeline/fetch_top.py
 
-      - name: Current events (recent days + backfill slice)
-        run: python pipeline/fetch_events.py --since 2015-07-01 --max-minutes "$MINUTES"
+      - name: Current events (last 7 days)
+        run: python pipeline/fetch_events.py
 
-      - name: Story article pageviews
-        run: python pipeline/fetch_story_views.py --max-minutes "$MINUTES"
+      - name: Story article pageviews (most recently active first)
+        run: python pipeline/fetch_story_views.py --max-minutes 5
 
-      - name: Commit raw data
+      - name: Commit recent data
         run: |
           git config user.name "attention-flow bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -76,3 +76,17 @@ jobs:
 
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # 2) then the past: a slice of the 2015 backfill, shown on the site from the next run
+      - name: Backfill slice (top lists, Current events, story views)
+        continue-on-error: true
+        run: |
+          python pipeline/fetch_top.py --since 2015-07-01 --newest-first --max-minutes "$MINUTES"
+          python pipeline/fetch_events.py --since 2015-07-01 --max-minutes "$MINUTES"
+          python pipeline/fetch_story_views.py --max-minutes "$MINUTES"
+
+      - name: Commit backfill data
+        run: |
+          git add data/raw
+          git diff --cached --quiet || git commit -m "backfill: $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase --quiet && git push

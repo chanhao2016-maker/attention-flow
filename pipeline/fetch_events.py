@@ -28,6 +28,17 @@ def path_for(day):
     return RAW / f"{day.year}" / f"{day:%m-%d}.html.gz"
 
 
+DEADLINE = float("inf")  # set in main(); retries never wait past it
+
+
+def wait(seconds):
+    """Sleep, but never past the run's deadline."""
+    left = DEADLINE - time.time()
+    if left <= 0:
+        raise TimeoutError("time budget used up")
+    time.sleep(min(seconds, left))
+
+
 def fetch(day, session):
     title = f"Portal:Current_events/{day.year}_{day:%B}_{day.day}"
     params = {"action": "parse", "page": title, "prop": "text", "format": "json", "formatversion": 2, "maxlag": 5}
@@ -38,13 +49,13 @@ def fetch(day, session):
             if "error" in j:
                 if j["error"].get("code") == "missingtitle":
                     return "missing"
-                time.sleep(5 * 2 ** min(attempt, 4))
+                wait(5 * 2 ** min(attempt, 4))
                 continue
             path_for(day).parent.mkdir(parents=True, exist_ok=True)
             with gzip.open(path_for(day), "wt", encoding="utf-8") as f:
                 f.write(j["parse"]["text"])
             return "ok"
-        time.sleep(float(r.headers.get("Retry-After") or 5 * 2 ** min(attempt, 4)))
+        wait(float(r.headers.get("Retry-After") or 5 * 2 ** min(attempt, 4)))
     return f"error {r.status_code}"
 
 
@@ -60,7 +71,8 @@ def main():
     days = [start + timedelta(n) for n in range((end - start).days + 1)][::-1]  # newest first
     # always refresh the last 3 days: editors keep adding events after the day ends
     days = [d for d in days if not path_for(d).exists() or (end - d).days < 3]
-    deadline = time.time() + args.max_minutes * 60
+    global DEADLINE
+    deadline = DEADLINE = time.time() + args.max_minutes * 60
 
     counts = {}
     with requests.Session() as s:
@@ -68,7 +80,11 @@ def main():
             if time.time() > deadline:
                 counts["deferred"] = len(days) - i + 1
                 break
-            status = fetch(d, s)
+            try:
+                status = fetch(d, s)
+            except TimeoutError:
+                counts["deferred"] = len(days) - i + 1
+                break
             counts[status.split()[0]] = counts.get(status.split()[0], 0) + 1
             if status.startswith("error"):
                 print(d, status, flush=True)

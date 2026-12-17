@@ -170,8 +170,15 @@ SELECT story,
        sum(n_sources) AS n_sources, max(deaths) AS deaths_max, max(injured) AS injured_max
 FROM events WHERE story IS NOT NULL GROUP BY story;
 
--- Story-level attention (its own article)
+-- Story-level attention (its own article). Only stories whose daily views cover the whole
+-- window are scored: a story whose views are not fetched yet must not look ignored.
 CREATE OR REPLACE TABLE story_attention AS
+WITH span AS (SELECT article, min(date) AS v_from, max(date) AS v_to FROM story_views GROUP BY article),
+     covered AS (
+       SELECT r.story FROM story_reality r JOIN span s ON s.article = r.story
+       WHERE s.v_from <= r.first_date
+         AND s.v_to >= least(r.last_date + 30, (SELECT max(x.date) FROM story_views x)) - 1
+     )
 SELECT r.story,
        sum(v.views) FILTER (WHERE v.date BETWEEN r.first_date AND r.last_date + 30) AS views_window,
        max(v.views) FILTER (WHERE v.date >= r.first_date) AS peak_views,
@@ -179,6 +186,7 @@ SELECT r.story,
        avg(v.views) FILTER (WHERE v.date > (SELECT max(x.date) FROM story_views x) - 14) AS recent_avg,
        median(v.views) FILTER (WHERE v.date < r.first_date) AS baseline
 FROM story_reality r JOIN story_views v ON v.article = r.story
+WHERE r.story IN (SELECT story FROM covered)
 GROUP BY r.story;
 
 CREATE OR REPLACE TABLE stories AS
@@ -286,6 +294,8 @@ def export(con):
         SELECT 'wikipedia_top' AS source, min(date)::VARCHAR AS first, max(date)::VARCHAR AS last, count(DISTINCT date) AS units, 'days' AS unit FROM raw_top
         UNION ALL SELECT 'current_events', min(date)::VARCHAR, max(date)::VARCHAR, count(DISTINCT date), 'days' FROM events
         UNION ALL SELECT 'story_views', NULL, max(date)::VARCHAR, count(DISTINCT article), 'articles' FROM story_views
+        UNION ALL SELECT 'stories_scored', NULL, NULL, (SELECT count(*) FROM stories), 'stories'
+        UNION ALL SELECT 'stories_waiting', NULL, NULL, (SELECT count(*) FROM story_reality) - (SELECT count(*) FROM stories), 'stories'
         UNION ALL SELECT 'bot_filter_days', min(date)::VARCHAR, max(date)::VARCHAR, count(DISTINCT date), 'days' FROM raw_mobile
         UNION ALL SELECT 'google_trends', min(fetched_at)::VARCHAR, max(fetched_at)::VARCHAR, count(DISTINCT fetched_at), 'snapshots' FROM trends""")
     expected = (date.today() - timedelta(days=1) - date(2015, 7, 1)).days + 1
