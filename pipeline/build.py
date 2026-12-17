@@ -1,0 +1,313 @@
+"""Build: raw files -> DuckDB -> marts -> site/data/ (what the website reads).
+
+Definitions live here and in README.md, in one place:
+
+ATTENTION  = Wikipedia daily pageviews (real counts) + Google trending searches (approximate, hourly snapshots).
+REALITY    = Wikipedia "Current events": what editors, citing news sources, record as having happened.
+STORY      = the deepest story heading an event is filed under (e.g. "Kyiv strikes").
+IMPACT     = how much reality a story produced: days it was active, number of events, number of
+             news sources cited, and the largest death toll it reported.  Each is turned into a
+             percentile among all stories and the four are averaged (0..1).
+ATTENTION  = total pageviews of the story's own article from its first event to 30 days after its
+             last, as a percentile among all stories (0..1).
+UNDERESTIMATED = impact >= 0.70 and attention <= 0.30.  Patterns:
+             never_seen   peak daily views stayed under 5,000
+             faded_early  attention peaked in the first week, is now under 10% of that peak,
+                          but events were still being recorded in the last 14 days
+             late         attention peaked more than 14 days after the first event
+"""
+import gzip
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import duckdb
+import pyarrow as pa
+
+from parse_events import parse_all
+
+ROOT = Path(__file__).resolve().parents[1]
+RAW = ROOT / "data" / "raw"
+SITE = ROOT / "site" / "data"
+DB = ROOT / "data" / "attention_flow.duckdb"
+
+NOISE = r"^(Special|Wikipedia|Portal|File|Help|Template|Category|User|Talk|Draft|Module|MediaWiki|Book|Media|[A-Za-z_]+_talk):"
+
+
+def load(con):
+    # --- attention: daily top 1000 ---------------------------------------
+    rows, mob = [], []
+    for f in sorted((RAW / "top").glob("*/*.json.gz")):
+        d = f"{f.parent.name}-{f.name[:5]}"
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            j = json.load(fh)
+        if isinstance(j, list):          # old format: [[article, views, rank], ...], no mobile list
+            j = {"all": [[a, v] for a, v, *_ in j], "mobile": []}
+        rows += [(d, a, v) for a, v in j["all"]]
+        mob += [(d, a, v) for a, v in j["mobile"]]
+    cols = ["date", "article", "views"]
+    con.register("t_top", pa.table({k: [r[i] for r in rows] for i, k in enumerate(cols)}))
+    con.register("t_mob", pa.table({k: [r[i] for r in mob] for i, k in enumerate(cols)},
+                                   schema=pa.schema([("date", pa.string()), ("article", pa.string()), ("views", pa.int64())])))
+    con.execute("CREATE OR REPLACE TABLE raw_top AS SELECT date::DATE AS date, article, views::BIGINT AS views FROM t_top")
+    con.execute("CREATE OR REPLACE TABLE raw_mobile AS SELECT date::DATE AS date, article, views::BIGINT AS views FROM t_mob")
+    # Bot check. mobile_share is the mobile part of an article's views. If the article is missing from
+    # that day's mobile top-1000, its mobile views are below the list's smallest entry, so we use that
+    # smallest entry as an upper bound. Under 10% mobile => suspected automated traffic.
+    con.execute(f"""
+        CREATE OR REPLACE TABLE top_checked AS
+        WITH floor AS (SELECT date, min(views) AS min_mobile FROM raw_mobile GROUP BY date)
+        SELECT t.date, t.article, t.views,
+               CASE WHEN f.date IS NULL THEN NULL
+                    ELSE least(coalesce(m.views, f.min_mobile)::DOUBLE / t.views, 1) END AS mobile_share,
+               t.article IN ('Main_Page', '-', 'Undefined') OR regexp_matches(t.article, '{NOISE}') AS is_noise
+        FROM raw_top t
+        LEFT JOIN floor f USING (date)
+        LEFT JOIN raw_mobile m USING (date, article)""")
+    con.execute("""
+        CREATE OR REPLACE TABLE top_daily AS
+        SELECT date, article, views, mobile_share,
+               row_number() OVER (PARTITION BY date ORDER BY views DESC) AS rank
+        FROM top_checked
+        WHERE NOT is_noise AND coalesce(mobile_share, 1) >= 0.10""")
+
+    # --- reality: Current events -----------------------------------------
+    ev = parse_all()
+    t = pa.table({"event_id": list(range(len(ev))), **{k: [e[k] for e in ev] for k in
+                  ["date", "category", "theme", "story", "text", "articles", "n_sources", "deaths", "injured"]}},
+                 schema=pa.schema([("event_id", pa.int32()), ("date", pa.string()), ("category", pa.string()),
+                                   ("theme", pa.string()), ("story", pa.string()), ("text", pa.string()),
+                                   ("articles", pa.list_(pa.string())), ("n_sources", pa.int32()),
+                                   ("deaths", pa.int64()), ("injured", pa.int64())]))
+    con.register("t_ev", t)
+    con.execute("CREATE OR REPLACE TABLE events AS SELECT * REPLACE (date::DATE AS date) FROM t_ev")
+    # every article an event touches: its story, its theme and the links in its sentence
+    con.execute("""
+        CREATE OR REPLACE TABLE event_articles AS
+        SELECT DISTINCT event_id, date, unnest(list_distinct(list_concat(articles,
+               list_filter([story, theme], lambda x: x IS NOT NULL)))) AS article
+        FROM events""")
+
+    # --- attention per story article ---------------------------------------
+    sv = []
+    for f in (RAW / "story_views").glob("*/*.json"):
+        j = json.loads(f.read_text())
+        start = date.fromisoformat(j["from"])
+        sv += [(j["article"], (start + timedelta(k)).isoformat(), v) for k, v in enumerate(j["v"])]
+    t = pa.table({k: [r[i] for r in sv] for i, k in enumerate(["article", "date", "views"])},
+                 schema=pa.schema([("article", pa.string()), ("date", pa.string()), ("views", pa.int64())]))
+    con.register("t_sv", t)
+    con.execute("CREATE OR REPLACE TABLE story_views AS SELECT article, date::DATE AS date, views FROM t_sv")
+
+    # --- attention: Google trending searches -------------------------------
+    seen, detail = [], []
+    for f in sorted((RAW / "trends").glob("*/*.jsonl*")):
+        opener = gzip.open if f.suffix == ".gz" else open
+        with opener(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                t = json.loads(line)
+                kind = t.get("kind", "detail")  # first snapshots had detail lines only
+                if kind == "seen":
+                    seen += [(t["fetched_at"], t["geo"], qq) for qq in t["queries"]]
+                    continue
+                news = t["news"][0] if t["news"] else {}
+                detail.append((t["fetched_at"], t["geo"], t["query"], t["approx_traffic"],
+                               news.get("title"), news.get("source"), news.get("url")))
+                if kind == "detail" and "fetched_at" in t and f.suffix != ".gz":
+                    seen.append((t["fetched_at"], t["geo"], t["query"]))
+    dcols = ["fetched_at", "geo", "query", "approx_traffic", "news_title", "news_source", "news_url"]
+    con.register("t_td", pa.table({k: [r[i] for r in detail] for i, k in enumerate(dcols)},
+                                  schema=pa.schema([(k, pa.int64() if k == "approx_traffic" else pa.string()) for k in dcols])))
+    con.register("t_ts", pa.table({k: [r[i] for r in seen] for i, k in enumerate(["fetched_at", "geo", "query"])},
+                                  schema=pa.schema([(k, pa.string()) for k in ["fetched_at", "geo", "query"]])))
+    # one row per (snapshot, country, query), with the latest volume and news known at that time
+    con.execute("""
+        CREATE OR REPLACE TABLE trends AS
+        SELECT s.fetched_at::TIMESTAMPTZ AS fetched_at, s.geo, s.query,
+               d.approx_traffic, d.news_title, d.news_source, d.news_url
+        FROM (SELECT DISTINCT * FROM t_ts) s
+        ASOF LEFT JOIN (SELECT * REPLACE (fetched_at::TIMESTAMPTZ AS fetched_at) FROM t_td) d
+          ON d.geo = s.geo AND d.query = s.query AND d.fetched_at <= s.fetched_at::TIMESTAMPTZ""")
+
+
+TRANSFORM = """
+-- Generic articles (countries, leaders, "United States") are linked in a large share of all event
+-- sentences. Being mentioned in passing does not explain why they are hot, so a sentence link counts
+-- only for articles linked on fewer than 10% of event days. Being the story or theme always counts.
+CREATE OR REPLACE TABLE generic_articles AS
+SELECT ea.article FROM event_articles ea JOIN events e USING (event_id)
+WHERE ea.article NOT IN (e.story, e.theme) OR e.story IS NULL
+GROUP BY ea.article
+HAVING count(DISTINCT ea.date) >= 0.10 * (SELECT count(DISTINCT date) FROM events) AND count(DISTINCT ea.date) >= 5;
+
+CREATE OR REPLACE TABLE event_links AS
+SELECT ea.* FROM event_articles ea JOIN events e USING (event_id)
+WHERE ea.article IN (e.story, e.theme) OR ea.article NOT IN (SELECT article FROM generic_articles);
+
+-- Why is it hot? An article that is hot on day d is linked to events touching it in d-3 .. d.
+CREATE OR REPLACE TABLE hot_links AS
+SELECT t.date, t.article, t.views, t.rank,
+       arg_max(e.text, e.date) AS event_text, arg_max(e.category, e.date) AS event_category,
+       arg_max(e.story, e.date) AS event_story, max(e.date) AS event_date, count(DISTINCT e.event_id) AS n_events
+FROM top_daily t
+LEFT JOIN event_links ea ON ea.article = t.article AND ea.date BETWEEN t.date - 3 AND t.date
+LEFT JOIN events e ON e.event_id = ea.event_id
+WHERE t.rank <= 100
+GROUP BY ALL;
+
+-- Daily headline: what share of the top-100's views is about something recorded as happening?
+CREATE OR REPLACE TABLE linked_share AS
+SELECT date, coalesce(sum(views) FILTER (WHERE event_text IS NOT NULL), 0)::DOUBLE / sum(views) AS share,
+       count(*) FILTER (WHERE event_text IS NOT NULL) AS n_linked
+FROM hot_links WHERE date IN (SELECT DISTINCT date FROM events) GROUP BY date;
+
+-- Story-level reality
+CREATE OR REPLACE TABLE story_reality AS
+SELECT story,
+       mode(category) AS category, any_value(theme) AS theme,
+       min(date) AS first_date, max(date) AS last_date,
+       count(DISTINCT date) AS days_active, count(*) AS n_events,
+       sum(n_sources) AS n_sources, max(deaths) AS deaths_max, max(injured) AS injured_max
+FROM events WHERE story IS NOT NULL GROUP BY story;
+
+-- Story-level attention (its own article)
+CREATE OR REPLACE TABLE story_attention AS
+SELECT r.story,
+       sum(v.views) FILTER (WHERE v.date BETWEEN r.first_date AND r.last_date + 30) AS views_window,
+       max(v.views) FILTER (WHERE v.date >= r.first_date) AS peak_views,
+       arg_max(v.date, v.views) FILTER (WHERE v.date >= r.first_date) AS peak_date,
+       avg(v.views) FILTER (WHERE v.date > (SELECT max(x.date) FROM story_views x) - 14) AS recent_avg,
+       median(v.views) FILTER (WHERE v.date < r.first_date) AS baseline
+FROM story_reality r JOIN story_views v ON v.article = r.story
+GROUP BY r.story;
+
+CREATE OR REPLACE TABLE stories AS
+WITH j AS (
+  SELECT r.*, a.views_window, a.peak_views, a.peak_date, a.recent_avg, a.baseline
+  FROM story_reality r JOIN story_attention a USING (story)
+), s AS (
+  SELECT *,
+    (percent_rank() OVER (ORDER BY days_active) + percent_rank() OVER (ORDER BY n_events)
+     + percent_rank() OVER (ORDER BY n_sources) + percent_rank() OVER (ORDER BY coalesce(deaths_max, 0))) / 4 AS impact,
+    percent_rank() OVER (ORDER BY coalesce(views_window, 0)) AS attention
+  FROM j
+)
+SELECT *, impact - attention AS gap,
+  CASE WHEN impact >= 0.70 AND attention <= 0.30 THEN TRUE ELSE FALSE END AS underestimated,
+  CASE
+    WHEN coalesce(peak_views, 0) < 5000 THEN 'never_seen'
+    WHEN peak_date <= first_date + 7 AND recent_avg < 0.1 * peak_views
+         AND last_date >= (SELECT max(x.date) FROM events x) - 14 THEN 'faded_early'
+    WHEN peak_date > first_date + 14 THEN 'late'
+  END AS pattern
+FROM s;
+
+-- Each week's most viewed articles (the long history view)
+CREATE OR REPLACE TABLE weekly_top AS
+WITH w AS (
+  SELECT date_trunc('week', date)::DATE AS week, article, sum(views) AS views, count(*) AS days_in_top
+  FROM top_daily GROUP BY 1, 2
+)
+SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY week ORDER BY views DESC) AS rk FROM w) WHERE rk <= 10;
+"""
+
+
+def q(con, sql):
+    cur = con.execute(sql)
+    cols = [c[0] for c in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def dump(name, obj):
+    (SITE / name).write_text(json.dumps(obj, ensure_ascii=False, default=str, separators=(",", ":")), encoding="utf-8")
+
+
+def export(con):
+    SITE.mkdir(parents=True, exist_ok=True)
+    (SITE / "top").mkdir(exist_ok=True)
+
+    # full daily top lists, one Parquet file per year (the website queries them with DuckDB-WASM)
+    for (y,) in con.execute("SELECT DISTINCT year(date) FROM top_daily ORDER BY 1").fetchall():
+        con.execute(f"""COPY (SELECT date, article, views, rank FROM top_daily WHERE year(date) = {y} ORDER BY date, rank)
+                        TO '{SITE / "top" / f"{y}.parquet"}' (FORMAT parquet, COMPRESSION zstd)""")
+
+    # every recorded event, one Parquet file per year (the "what happened that day" view)
+    (SITE / "events").mkdir(exist_ok=True)
+    for (y,) in con.execute("SELECT DISTINCT year(date) FROM events ORDER BY 1").fetchall():
+        con.execute(f"""COPY (SELECT date, category, theme, story, text, deaths, injured, n_sources FROM events
+                        WHERE year(date) = {y} ORDER BY date, event_id)
+                        TO '{SITE / "events" / f"{y}.parquet"}' (FORMAT parquet, COMPRESSION zstd)""")
+    # articles held back by the bot check, so the filter can be inspected
+    dump("filtered.json", q(con, """SELECT article, count(*) AS days, max(views) AS max_views, round(avg(mobile_share), 3) AS avg_mobile_share
+                                    FROM top_checked WHERE NOT is_noise AND mobile_share < 0.10
+                                    GROUP BY article ORDER BY days DESC, max_views DESC LIMIT 200"""))
+    years = [r[0] for r in con.execute("SELECT DISTINCT year(date) FROM top_daily ORDER BY 1").fetchall()]
+    ev_years = [r[0] for r in con.execute("SELECT DISTINCT year(date) FROM events ORDER BY 1").fetchall()]
+    dump("manifest.json", {"top_years": years, "event_years": ev_years})
+
+    latest = con.execute("SELECT max(date) FROM top_daily").fetchone()[0]
+    now = q(con, f"""
+        SELECT h.*, (SELECT list(views ORDER BY date) FROM top_daily t
+                     WHERE t.article = h.article AND t.date > h.date - 14) AS last14
+        FROM hot_links h WHERE h.date = DATE '{latest}' AND h.rank <= 50 ORDER BY h.rank""")
+    trends_latest = q(con, """
+        SELECT geo, query, approx_traffic, news_title, news_source, news_url, fetched_at
+        FROM trends WHERE fetched_at = (SELECT max(fetched_at) FROM trends)
+        ORDER BY approx_traffic DESC NULLS LAST""")
+    trends_rising = q(con, """
+        SELECT query, list(DISTINCT geo) AS geos, max(approx_traffic) AS max_traffic,
+               min(fetched_at) AS first_seen, max(fetched_at) AS last_seen, any_value(news_title) AS news_title
+        FROM trends WHERE fetched_at > now() - INTERVAL 7 DAY
+        GROUP BY query ORDER BY len(list(DISTINCT geo)) DESC, max_traffic DESC LIMIT 60""")
+    share = q(con, "SELECT date, round(share, 4) AS share, n_linked FROM linked_share ORDER BY date")
+    dump("now.json", {"date": latest, "hot": now, "trends": trends_latest, "trends_week": trends_rising, "linked_share": share})
+
+    dump("weekly_top.json", q(con, "SELECT week, article, views, days_in_top, rk FROM weekly_top ORDER BY week, rk"))
+
+    stories = q(con, """SELECT story, theme, category, first_date, last_date, days_active, n_events, n_sources,
+                        deaths_max, injured_max, views_window, peak_views, peak_date, recent_avg, baseline,
+                        round(impact, 3) AS impact, round(attention, 3) AS attention, round(gap, 3) AS gap,
+                        underestimated, pattern
+                        FROM stories ORDER BY gap DESC""")
+    dump("stories.json", stories)
+
+    # timelines + attention curves for the stories the site lets you open
+    keep = [s["story"] for s in stories if s["underestimated"] or s["n_events"] >= 3][:400]
+    if keep:
+        con.execute("CREATE OR REPLACE TEMP TABLE keep AS SELECT unnest(?::TEXT[]) AS story", [keep])
+        detail = {}
+        for r in q(con, "SELECT story, date, category, text, deaths, injured, n_sources FROM events JOIN keep USING (story) ORDER BY date"):
+            detail.setdefault(r.pop("story"), {"events": [], "views": []})["events"].append(r)
+        for r in q(con, "SELECT article AS story, list([strftime(date, '%Y-%m-%d'), views::VARCHAR] ORDER BY date) AS v FROM story_views JOIN keep ON keep.story = article GROUP BY 1"):
+            detail.setdefault(r["story"], {"events": [], "views": []})["views"] = r["v"]
+        dump("story_detail.json", detail)
+
+    health = q(con, """
+        SELECT 'wikipedia_top' AS source, min(date)::VARCHAR AS first, max(date)::VARCHAR AS last, count(DISTINCT date) AS units, 'days' AS unit FROM raw_top
+        UNION ALL SELECT 'current_events', min(date)::VARCHAR, max(date)::VARCHAR, count(DISTINCT date), 'days' FROM events
+        UNION ALL SELECT 'story_views', NULL, max(date)::VARCHAR, count(DISTINCT article), 'articles' FROM story_views
+        UNION ALL SELECT 'bot_filter_days', min(date)::VARCHAR, max(date)::VARCHAR, count(DISTINCT date), 'days' FROM raw_mobile
+        UNION ALL SELECT 'google_trends', min(fetched_at)::VARCHAR, max(fetched_at)::VARCHAR, count(DISTINCT fetched_at), 'snapshots' FROM trends""")
+    expected = (date.today() - timedelta(days=1) - date(2015, 7, 1)).days + 1
+    dump("health.json", {"built": date.today().isoformat(), "expected_days_since_2015": expected, "sources": health})
+    return latest
+
+
+def main():
+    con = duckdb.connect(str(DB))
+    con.execute("SET TimeZone = 'UTC'")
+    load(con)
+    con.execute(TRANSFORM)
+    latest = export(con)
+    for name, sql in [("top days", "SELECT count(DISTINCT date) FROM raw_top"),
+                      ("event days", "SELECT count(DISTINCT date) FROM events"),
+                      ("events", "SELECT count(*) FROM events"),
+                      ("story articles with views", "SELECT count(DISTINCT article) FROM story_views"),
+                      ("stories scored", "SELECT count(*) FROM stories"),
+                      ("underestimated", "SELECT count(*) FROM stories WHERE underestimated")]:
+        print(f"{name:>26}: {con.execute(sql).fetchone()[0]}")
+    print("latest top day:", latest)
+
+
+if __name__ == "__main__":
+    main()

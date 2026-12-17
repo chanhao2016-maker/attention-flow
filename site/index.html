@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention Flow · 注意力流动</title>
+<meta name="claude:search" content="A live dashboard of where the world's attention flows: Wikipedia's most viewed articles and Google trending searches each day since 2015, matched to what actually happened according to Wikipedia's Current events, with a radar of underestimated stories. Readers browse today's hot list, search any article's attention history and open a story's timeline.">
+<link rel="icon" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0c0d10);--ink:light-dark(#0b0b10,#eef0f4);--mute:light-dark(#5d6170,#9aa0ae);
+ --line:light-dark(#e6e7eb,#23262d);--panel:light-dark(#f6f7f9,#14161b);
+ --heat:#ff5a36;--real:light-dark(#2453c7,#7aa2ff);--calm:light-dark(#b9bdc8,#4a4f5c);--ok:light-dark(#0f8a5f,#4fd1a0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans SC",sans-serif;line-height:1.08;margin:0}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.muted{color:var(--mute)}.small{font-size:13px}.num{font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--ink);color:var(--bg)}
+.top .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding-top:14px;padding-bottom:14px}
+.brand{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:20px;letter-spacing:-.01em}
+.brand b{color:var(--heat)}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.tabs a{text-decoration:none;padding:10px 14px;border-radius:999px;font-weight:500;min-height:44px;display:inline-flex;align-items:center}
+.tabs a[aria-current=page]{background:var(--heat);color:#fff}
+.tabs a:focus-visible{outline:2px solid var(--heat);outline-offset:2px}
+</style>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">Attention <b>Flow</b> · 注意力流动</div>
+    <nav class="tabs" aria-label="页面">
+      <a href="#now">现在</a><a href="#history">历史</a><a href="#radar">被低估雷达</a><a href="#about">定义与数据</a>
+    </nav>
+  </div>
+</header>
+
+<style>
+.hero{background:var(--heat);color:#fff}
+.hero .wrap{padding-top:36px;padding-bottom:34px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;align-items:end}
+.hero h1{font-size:clamp(32px,5vw,52px)}
+.hero p{margin:12px 0 0;max-width:62ch;font-size:17px}
+.hero .figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.hero .fig b{display:block;font-family:"Space Grotesk",sans-serif;font-size:clamp(26px,3.4vw,38px);line-height:1}
+.hero .fig span{font-size:13px;opacity:.9;display:block;margin-top:6px}
+.hero .fig b.date{font-size:clamp(18px,2vw,22px)}
+@media (max-width:760px){.hero .wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>世界的注意力往哪里流，现实又发生了什么</h1>
+      <p>每天的维基百科热门条目和 Google 热搜，对照维基编辑根据新闻整理的「当天发生的事」。热的事情为什么热，重要的事情有没有被看见。</p>
+    </div>
+    <div class="figs">
+      <div class="fig"><b class="num" id="f-share">—</b><span>热榜前 100 的浏览量里，跟现实事件有关的比例（近 30 天中位数）</span></div>
+      <div class="fig"><b class="num" id="f-under">—</b><span>被低估的故事</span></div>
+      <div class="fig"><b class="num date" id="f-date">—</b><span>最新数据日</span></div>
+    </div>
+  </div>
+</section>
+
+<main class="wrap">
+
+<style>
+.view{padding:28px 0 56px}
+.view[hidden]{display:none}
+.cols{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:28px}
+@media (max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.h2row{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin:0 0 12px}
+.h2row h2{font-size:24px}
+.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.item{display:grid;grid-template-columns:2.2em minmax(0,1fr) 92px;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:start}
+.item .rk{font-family:"Space Grotesk",sans-serif;font-weight:700;color:var(--mute);font-size:18px}
+.item .t{font-weight:600}
+.item .why{font-size:14px;margin-top:3px}
+.item .why.real{color:var(--ink)}
+.item .why.real::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--real);margin-right:7px;vertical-align:1px}
+.item .why.none{color:var(--mute);font-style:italic}
+.item .side{text-align:right;font-size:13px;color:var(--mute)}
+.item .side svg{display:block;margin:4px 0 0 auto}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute);margin-left:6px;vertical-align:1px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chips button{border:1px solid var(--line);background:none;border-radius:999px;padding:6px 12px;min-height:36px;cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.trend{padding:10px 0;border-bottom:1px solid var(--line)}
+.trend .q{font-weight:600}
+.trend .n{font-size:13px;color:var(--mute)}
+.trend a{font-size:14px;color:var(--mute);text-decoration:none}
+.trend a:hover{text-decoration:underline}
+.empty{padding:18px 0;color:var(--mute)}
+</style>
+<section id="now" class="view">
+  <div class="cols">
+    <div>
+      <div class="h2row"><h2>维基百科今日热榜</h2><span class="muted small" id="now-date"></span></div>
+      <p class="muted small" style="margin:-4px 0 12px">蓝点：对应到维基 Current events 里过去 3 天的真实事件。斜体：热，但没有对应到任何被记录的现实事件。右侧是浏览量和最近 14 天的走势。</p>
+      <ol class="list" id="hot-list"><li class="empty">载入中…</li></ol>
+      <div class="h2row" style="margin-top:32px"><h2 style="font-size:20px">每天的注意力，有多少跟现实事件有关</h2></div>
+      <p class="muted small" style="margin:-4px 0 8px">热榜前 100 名的浏览量中，对应到维基 Current events 事件的比例。</p>
+      <div class="chart" id="share-chart" style="min-height:200px"></div>
+    </div>
+    <div>
+      <div class="h2row"><h2>Google 热搜</h2><span class="muted small" id="trends-time"></span></div>
+      <p class="muted small" style="margin:-4px 0 12px">每小时快照。Google 只公布大概量级（例如「2万+」）。</p>
+      <div class="chips" id="geo-chips"></div>
+      <div id="trend-list"><div class="empty">载入中…</div></div>
+      <div class="h2row" style="margin-top:28px"><h2 style="font-size:20px">本周跨国热搜</h2></div>
+      <div id="trend-week"></div>
+    </div>
+  </div>
+</section>
+
+<style>
+.searchbar{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px}
+.searchbar input,.searchbar select{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px;min-height:44px;font-size:16px}
+.searchbar input{flex:1 1 260px}
+.searchbar button{background:var(--ink);color:var(--bg);border:0;border-radius:10px;padding:10px 18px;min-height:44px;font-weight:600;cursor:pointer}
+.chart{position:relative;min-height:240px}
+.chart svg{display:block;width:100%}
+.chart text{fill:var(--mute);font-size:12px}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.12);border-radius:10px;padding:8px 10px;font-size:13px;max-width:280px;z-index:5;opacity:0}
+.weeks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:10px}
+.wk{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.wk .d{font-size:12px;color:var(--mute)}
+.wk ol{margin:4px 0 0;padding-left:18px;font-size:14px}
+.wk li button{background:none;border:0;padding:0;text-align:left;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.block{margin:0 0 40px}
+.dayev{list-style:none;padding:0;margin:0}
+.dayev li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.dayev .c{font-size:12px;color:var(--real);font-weight:600;display:block}
+</style>
+<section id="history" class="view" hidden>
+  <div class="block">
+    <div class="h2row"><h2>任何条目的注意力史</h2><span class="muted small">只要它曾进入每日前 1,000 名</span></div>
+    <form class="searchbar" id="search-form">
+      <input id="search-q" placeholder="输入英文条目名，例如 Taylor Swift、Malaysia、Climate change" aria-label="条目名" autocomplete="off">
+      <button type="submit">查看</button>
+    </form>
+    <div class="chart" id="search-chart"><p class="muted">输入一个条目，看它从 2015 年至今每天的浏览量（只计算进入前 1,000 名的日子）。</p></div>
+  </div>
+  <div class="block">
+    <div class="h2row"><h2>选一天：那天大家在看什么，世界发生了什么</h2></div>
+    <form class="searchbar" id="day-form"><input type="date" id="day-q" aria-label="日期" min="2015-07-01"><button type="submit">查看</button></form>
+    <div class="cols" id="day-out"></div>
+  </div>
+  <div class="block">
+    <div class="h2row"><h2>每周最热的 3 个条目</h2>
+      <select id="year-sel" aria-label="年份" style="border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 10px;min-height:44px"></select>
+    </div>
+    <div class="weeks" id="weeks"></div>
+  </div>
+</section>
+
+<style>
+.def{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin:0 0 22px}
+.def div{border-left:3px solid var(--line);padding:2px 0 2px 12px;font-size:14px}
+.def b{display:block;font-family:"Space Grotesk","Noto Sans SC",sans-serif;font-size:16px}
+.def .heat{border-color:var(--heat)}.def .real{border-color:var(--real)}
+table.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-weight:600;color:var(--mute);font-size:12px;padding:8px;border-bottom:1px solid var(--line)}
+.tbl td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbl button{background:none;border:0;padding:0;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.pat{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel);white-space:nowrap}
+.pat.never_seen{color:var(--heat)}.pat.faded_early{color:var(--real)}.pat.late{color:var(--ok)}
+.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<section id="radar" class="view" hidden>
+  <div class="h2row"><h2>被低估雷达</h2><span class="muted small" id="radar-n"></span></div>
+  <div class="def">
+    <div class="real"><b>影响</b>故事活跃的天数、事件数、引用的新闻来源数、报道的最大死亡人数，各自换算成百分位后取平均。</div>
+    <div class="heat"><b>注意力</b>故事条目自己的浏览量，从第一个事件到最后一个事件后 30 天，换算成百分位。</div>
+    <div><b>被低估</b>影响 ≥ 0.70，而且注意力 ≤ 0.30。全部由数据决定，没有预先挑选话题。</div>
+  </div>
+  <div class="chart" id="radar-chart" style="min-height:420px"></div>
+  <div class="chips" id="pat-chips" style="margin-top:18px"></div>
+  <div class="scroll"><table class="tbl stack" id="radar-table">
+    <thead><tr><th>故事</th><th>类别</th><th>期间</th><th style="text-align:right">事件</th><th style="text-align:right">最大死亡数</th><th style="text-align:right">浏览量</th><th style="text-align:right">影响</th><th style="text-align:right">注意力</th><th>模式</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</section>
+
+<style>
+.story-head{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline;margin:0 0 8px}
+.story-head h2{font-size:clamp(24px,3.4vw,34px)}
+.back{background:none;border:1px solid var(--line);border-radius:999px;padding:8px 14px;min-height:40px;cursor:pointer}
+.tl{list-style:none;margin:16px 0 0;padding:0;border-left:2px solid var(--line)}
+.tl li{position:relative;padding:0 0 14px 18px;font-size:15px}
+.tl li::before{content:"";position:absolute;left:-6px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--real)}
+.tl .d{font-size:12px;color:var(--mute);display:block}
+.tl .x{color:var(--heat);font-weight:600}
+</style>
+<section id="story" class="view" hidden>
+  <div class="story-head"><button class="back" id="story-back" type="button">← 返回</button><h2 id="story-title">—</h2><span class="muted small" id="story-meta"></span></div>
+  <p class="muted small">折线：这个故事条目每天的浏览量（注意力）。蓝点：维基记录到的事件（现实），点越大代表报道的死亡人数越多。</p>
+  <div class="chart" id="story-chart" style="min-height:260px"></div>
+  <ol class="tl" id="story-tl"></ol>
+</section>
+
+<style>
+.prose{max-width:72ch}
+.prose h3{font-size:20px;margin:28px 0 8px}
+.prose p,.prose li{font-size:15px}
+.health{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:12px 0}
+.health div{border:1px solid var(--line);border-radius:12px;padding:12px}
+.health b{display:block;font-family:"Space Grotesk",sans-serif;font-size:26px}
+code{background:var(--panel);padding:1px 5px;border-radius:5px;font-size:.92em;overflow-wrap:anywhere}
+</style>
+<section id="about" class="view prose" hidden>
+  <h2 style="font-size:28px">定义与数据</h2>
+  <h3>数据健康</h3>
+  <div class="health" id="health"></div>
+  <p class="muted small">完整回补需要时间：每天的程序会逐步补齐 2015 年 7 月以来缺少的日子。</p>
+  <h3>注意力从哪里来</h3>
+  <ul>
+    <li><b>维基百科每日前 1,000 名</b>（英文版，Wikimedia Pageviews API）：真实的浏览次数，从 2015 年 7 月开始。</li>
+    <li><b>Google 热搜</b>（14 个国家的 RSS）：每小时一次快照。Google 只给大概量级，而且没有历史，所以历史从这个网站开始运行那天累积。</li>
+  </ul>
+  <h3>现实从哪里来</h3>
+  <p>维基百科的 <b>Current events</b> 页面：编辑每天依据新闻来源整理全球发生的事，每条事件都归在一个类别和一个「故事」底下，例如「俄乌战争 › 基辅空袭」。程序从句子里抽出报道的死亡和受伤人数。</p>
+  <h3>热门条目怎么对应到事件</h3>
+  <p>某天热门的条目，如果在前 3 天内被任何事件提到（作为故事、主题或句中的链接），就算对应。对应不到的，多半是娱乐、体育、名人新闻，或纯粹的好奇。</p>
+  <h3>机器人过滤</h3>
+  <p>真人的浏览有相当大的比例来自手机。某个条目当天的手机端占比如果低于 10%，就视为疑似自动流量，从热榜上剔除。被剔除的条目可以在 <code>data/filtered.json</code> 查到。</p>
+  <h3>限制</h3>
+  <ul>
+    <li>英文维基百科偏向英语世界、学生和网络使用者，不等于全人类的注意力。</li>
+    <li>Current events 由志愿编辑整理，也会有偏差：被记录的事件本身就已经被某些人看见了。</li>
+    <li>死亡人数是从句子里自动抽取的，只取一个故事中最大的那个数字，不做加总。</li>
+  </ul>
+  <h3>原始码</h3>
+  <p>所有程序都在 GitHub 上，每天由 GitHub Actions 自动执行。</p>
+</section>
+
+</main>
+
+<script src="vendor/d3.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

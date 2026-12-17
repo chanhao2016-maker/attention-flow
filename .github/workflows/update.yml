@@ -1,0 +1,78 @@
+# Runs the whole pipeline on GitHub's servers and publishes the site to GitHub Pages.
+#
+#   every hour : Google trending searches snapshot
+#                + a slice of the 2015 backfill (top lists, Current events, story views)
+#   06:23 UTC  : the same, plus yesterday's Wikipedia data (published around 01:00-05:00 UTC)
+#
+# Each run fetches for a limited time, commits the raw data it got, rebuilds and deploys.
+# The backfill therefore completes itself over a few days, with no one watching.
+name: update
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      backfill_minutes:
+        description: "Minutes each fetcher may spend on the backfill this run"
+        default: "12"
+
+permissions:
+  contents: write   # commit raw data back
+  pages: write      # deploy the site
+  id-token: write
+
+concurrency:
+  group: pipeline   # never two runs writing data at once
+  cancel-in-progress: false
+
+env:
+  WIKI_USER_AGENT: "attention-flow/0.1 (https://github.com/${{ github.repository }}; open-source research project)"
+  MINUTES: ${{ github.event.inputs.backfill_minutes || '12' }}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Google trending searches (hourly snapshot)
+        run: python pipeline/fetch_trends.py
+
+      - name: Wikipedia top 1000 (recent days + backfill slice)
+        run: python pipeline/fetch_top.py --since 2015-07-01 --newest-first --max-minutes "$MINUTES"
+
+      - name: Current events (recent days + backfill slice)
+        run: python pipeline/fetch_events.py --since 2015-07-01 --max-minutes "$MINUTES"
+
+      - name: Story article pageviews
+        run: python pipeline/fetch_story_views.py --max-minutes "$MINUTES"
+
+      - name: Commit raw data
+        run: |
+          git config user.name "attention-flow bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/raw
+          git diff --cached --quiet || git commit -m "data: $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase --quiet && git push
+
+      - name: Build
+        run: python pipeline/build.py
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

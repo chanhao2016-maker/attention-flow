@@ -1,0 +1,6 @@
+data/*.duckdb
+data/*.duckdb.wal
+site/data/
+__pycache__/
+*.pyc
+.venv/
