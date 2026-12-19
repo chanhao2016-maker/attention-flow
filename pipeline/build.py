@@ -144,6 +144,9 @@ def load_domains(con):
                                    "how": [v[1] for v in ad.values()], "description": [v[2] for v in ad.values()]},
                                   schema=pa.schema([(k, pa.string()) for k in ["article", "domain", "how", "description"]])))
     con.execute("CREATE OR REPLACE TABLE article_domain AS SELECT * FROM t_ad")
+    auto = json.loads((ROOT / "config" / "automated_articles.json").read_text(encoding="utf-8"))
+    con.register("t_auto", pa.table({"article": [k for k in auto if not k.startswith("_")]}, schema=pa.schema([("article", pa.string())])))
+    con.execute("CREATE OR REPLACE TABLE automated AS SELECT * FROM t_auto")
 
     # YouTube trending charts
     charts, cats, videos = [], [], {}
@@ -178,10 +181,25 @@ def load_domains(con):
 
 
 DOMAIN_SQL = """
--- Wikipedia: every top-1000 view, with its article's domain (NULL until the article is classified)
+-- Wikipedia: every top-1000 view, with its article's domain (NULL until the article is classified).
+-- Articles on the reviewed list of suspected automated traffic count as 'automated'.
 CREATE OR REPLACE TABLE top_domain AS
-SELECT t.date, t.article, t.views, t.rank, ad.domain, ad.how, ad.description
+SELECT t.date, t.article, t.views, t.rank,
+       CASE WHEN t.article IN (SELECT article FROM automated) THEN 'automated' ELSE ad.domain END AS domain,
+       CASE WHEN t.article IN (SELECT article FROM automated) THEN 'list' ELSE ad.how END AS how,
+       ad.description
 FROM top_daily t LEFT JOIN article_domain ad USING (article);
+
+-- Candidates for that list: pairs of articles whose daily views over the last 28 days move almost
+-- exactly together at almost the same volume. Exported for review only, never excluded automatically.
+CREATE OR REPLACE TABLE lockstep_candidates AS
+WITH recent AS (SELECT article, date, views FROM top_daily WHERE date > (SELECT max(date) FROM top_daily) - 28),
+     elig AS (SELECT article FROM recent GROUP BY article HAVING count(*) >= 7),
+     r AS (SELECT * FROM recent WHERE article IN (SELECT article FROM elig))
+SELECT a.article AS a, b.article AS b, round(corr(a.views, b.views), 4) AS correlation,
+       round(avg(a.views::DOUBLE / b.views), 3) AS volume_ratio, count(*) AS days
+FROM r a JOIN r b ON a.date = b.date AND a.article < b.article
+GROUP BY 1, 2 HAVING count(*) >= 7 AND corr(a.views, b.views) > 0.995 AND avg(a.views::DOUBLE / b.views) BETWEEN 0.95 AND 1.05;
 
 -- weekly share of attention per domain, among classified views, plus how much is classified.
 -- Adult sites and disambiguation pages are not a domain of attention: left out of the shares.
@@ -443,6 +461,7 @@ def export_domains(con, latest):
               GROUP BY 1, 2
             ) WHERE rk <= 3 ORDER BY domain, rk""")
         yt["daily"] = q(con, "SELECT date, domain, round(share, 4) AS share FROM yt_domain_daily ORDER BY date, domain")
+    dump("lockstep_candidates.json", q(con, "SELECT * FROM lockstep_candidates ORDER BY correlation DESC"))
     dump("domains.json", {
         "order": DOMAINS, "labels": LABELS, "date": latest,
         "week": week, "coverage_week": cov, "excluded": excluded,

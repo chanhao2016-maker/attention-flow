@@ -13,10 +13,10 @@ LABELS = {
     "tech": "科技", "finance": "金融", "entertainment": "娱乐", "life": "生活", "sports": "体育",
     "politics": "政治", "science": "科学", "health": "健康", "civilization": "文明", "disaster": "灾难与意外",
     "people": "人物", "places": "地方", "other": "其他",
-    "adult": "成人内容", "disambig": "消歧义页",
+    "adult": "成人内容", "disambig": "消歧义页", "automated": "疑似自动流量",
 }
 # not a domain of attention: shown apart and left out of every share
-EXCLUDED = {"adult", "disambig"}
+EXCLUDED = {"adult", "disambig", "automated"}
 
 # Wikimedia article topics -> domain  (https://www.mediawiki.org/wiki/ORES/Articletopic)
 TOPIC_DOMAIN = {
@@ -98,7 +98,7 @@ DESC_RULES = [
 DESC_RULES = [(d, re.compile(rx, re.I)) for d, rx in DESC_RULES]
 
 
-ADULT_TITLES = {"XXX", "XNXX", "XHamster", "XVideos", "Pornhub", "Beeg", "OnlyFans", "Chaturbate", "Stripchat", "SpankBang", "YouPorn", "RedTube"}
+ADULT_TITLES = {".xxx", "XXX", "XNXX", "XHamster", "XVideos", "Pornhub", "Beeg", "OnlyFans", "Chaturbate", "Stripchat", "SpankBang", "YouPorn", "RedTube"}
 
 
 def domain_from_desc(desc):

@@ -1,0 +1,6 @@
+{
+ "_how": "Added by hand after review. Candidates come from site/data/lockstep_candidates.json (articles whose daily views move almost exactly together). Co-movement alone is not proof: real news lifts related articles together (a fight lifts both boxers), so every entry here needs a reason.",
+ "JSON-LD": "2026-12: moves in exact lockstep with Microdata (HTML) and RDFa (correlation 0.9996, ~1:1 volumes, same spike on 12-12); three obscure web-standard articles with no news reason",
+ "Microdata_(HTML)": "2026-12: lockstep with JSON-LD and RDFa, see JSON-LD",
+ "RDFa": "2026-12: lockstep with JSON-LD and Microdata (HTML), see JSON-LD"
+}

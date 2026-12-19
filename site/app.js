@@ -126,7 +126,7 @@ function renderDomains() {
   const hasYT = heat.length > 0;
   const ex = Object.fromEntries((D.excluded || []).map((r) => [r.domain, r.share_of_all]));
   $('#dom-note').textContent = `${D.date} 为止 · 已分类 ${pct(D.coverage_week)} 的浏览量`;
-  $('#dom-excluded').textContent = `不计入任何领域：成人内容 ${pct(ex.adult || 0)}、消歧义页 ${pct(ex.disambig || 0)}（占全部热门浏览量）。`;
+  $('#dom-excluded').textContent = `不计入任何领域：成人内容 ${pct(ex.adult || 0)}、消歧义页 ${pct(ex.disambig || 0)}、疑似自动流量 ${pct(ex.automated || 0)}（占全部热门浏览量；疑似自动流量为人工审核的名单）。`;
   const max = Math.max(...Object.values(wk), ...Object.values(yt), .01);
   $('#dom-cmp').replaceChildren(...order.filter((d) => wk[d] || yt[d]).sort((a, b) => (wk[b] || 0) - (wk[a] || 0)).map((d) => el('div', {class: 'cmp-row'},
     el('div', {}, D.labels[d]),
