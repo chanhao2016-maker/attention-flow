@@ -59,6 +59,8 @@ FALLBACK = {
 
 import re
 
+NOT_ADULT = re.compile(r"regulation|proposal|legislation|\blaws?\b|\bact\b|anti-|activis|campaign|detection|group", re.I)
+
 # Second opinion from the article's one-line Wikipedia description ("Prime Minister of Israel",
 # "2012 mass shooting in Connecticut"). The topic model is weak on people and on crime, so the
 # description decides when the model only says "a biography" or "a place". Checked in this order.
@@ -106,13 +108,16 @@ def domain_from_desc(desc):
         return None
     for d, rx in DESC_RULES:
         if rx.search(desc):
+            # laws, campaigns and groups *about* pornography are policy and society, not adult content
+            if d == "adult" and NOT_ADULT.search(desc):
+                continue
             return d
     return None
 
 
 def classify(topics, desc=None, article=None):
     """-> (domain, how): how is 'model', 'description', 'model (broad)' or 'list'."""
-    if article and article.split("_(")[0] in ADULT_TITLES:
+    if article in ADULT_TITLES:      # exact titles only: "XXX (2002 film)" is an action film
         return "adult", "list"
     by_desc = domain_from_desc(desc)
     # exclusions and disasters are named plainly in descriptions, and the topic model has no

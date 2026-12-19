@@ -39,8 +39,16 @@ def known():
 
 
 def todo_list(done):
-    """Articles still without topics, newest day first, most viewed first within a day."""
+    """Articles still without topics. First the ones the period summaries need (written by build.py,
+    newest period first), then every top-list article, newest day first, most viewed first within a day."""
     seen, order = set(done), []
+    wanted = RAW_TOP.parent / "topics_wanted.txt.gz"
+    if wanted.exists():
+        with gzip.open(wanted, "rt", encoding="utf-8") as fh:
+            for a in fh.read().split("\n"):
+                if a and a not in seen:
+                    seen.add(a)
+                    order.append(a)
     for f in sorted(RAW_TOP.glob("*/*.json.gz"), reverse=True):
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             j = json.load(fh)

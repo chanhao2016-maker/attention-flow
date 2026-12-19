@@ -35,12 +35,14 @@ button,input,select{font:inherit;color:inherit}
 .tabs a{text-decoration:none;padding:10px 14px;border-radius:999px;font-weight:500;min-height:44px;display:inline-flex;align-items:center}
 .tabs a[aria-current=page]{background:var(--heat);color:#fff}
 .tabs a:focus-visible{outline:2px solid var(--heat);outline-offset:2px}
+.tabs{align-items:center}
+.tabsep{font-size:12px;opacity:.6;padding:0 2px 0 12px;border-left:1px solid currentColor;margin-left:8px}
 </style>
 <header class="top">
   <div class="wrap">
     <div class="brand">Attention <b>Flow</b> · 注意力流动</div>
     <nav class="tabs" aria-label="页面">
-      <a href="#now">现在</a><a href="#domains">领域</a><a href="#history">历史</a><a href="#radar">被低估雷达</a><a href="#about">定义与数据</a>
+      <a href="#summary">总结</a><span class="tabsep" aria-hidden="true">细节</span><a href="#now">现在</a><a href="#domains">领域</a><a href="#history">历史</a><a href="#radar">被低估雷达</a><a href="#about">定义与数据</a>
     </nav>
   </div>
 </header>
@@ -48,7 +50,7 @@ button,input,select{font:inherit;color:inherit}
 <style>
 .hero{background:var(--heat);color:#fff}
 .hero .wrap{padding-top:36px;padding-bottom:34px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;align-items:end}
-.hero h1{font-size:clamp(32px,5vw,52px)}
+.hero h1{font-size:clamp(30px,4.2vw,46px)}
 .hero p{margin:12px 0 0;max-width:62ch;font-size:17px}
 .hero .figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .hero .fig b{display:block;font-family:"Space Grotesk",sans-serif;font-size:clamp(26px,3.4vw,38px);line-height:1}
@@ -59,11 +61,11 @@ button,input,select{font:inherit;color:inherit}
 <section class="hero">
   <div class="wrap">
     <div>
-      <h1>世界的注意力往哪里流，现实又发生了什么</h1>
-      <p>每天的维基百科热门条目和 Google 热搜，对照维基编辑根据新闻整理的「当天发生的事」。热的事情为什么热，重要的事情有没有被看见。</p>
+      <h1>按领域看，世界上正在发生什么</h1>
+      <p>每个领域里，这段时间关注度比平常明显升高的事情：发生了什么，后来又怎样。每天自动更新，可以回看到 2015 年。</p>
     </div>
     <div class="figs">
-      <div class="fig"><b class="num" id="f-share">—</b><span>热榜前 100 的浏览量里，跟现实事件有关的比例（近 30 天中位数）</span></div>
+      <div class="fig"><b class="num" id="f-share">—</b><span>热榜前 100 的浏览量里，跟新闻事件有关的比例（近 30 天中位数）</span></div>
       <div class="fig"><b class="num" id="f-under">—</b><span>被低估的故事</span></div>
       <div class="fig"><b class="num date" id="f-date">—</b><span>最新数据日</span></div>
     </div>
@@ -100,7 +102,45 @@ button,input,select{font:inherit;color:inherit}
 .trend a:hover{text-decoration:underline}
 .empty{padding:18px 0;color:var(--mute)}
 </style>
-<section id="now" class="view">
+<style>
+.pbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:0 0 10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button{border:0;background:none;border-radius:999px;padding:6px 14px;min-height:36px;cursor:pointer;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.pbar select{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 10px;min-height:40px}
+.snote{margin:0 0 18px;max-width:80ch}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:18px}
+.scard{border:1px solid var(--line);border-top:4px solid var(--c);border-radius:0 0 14px 14px;padding:14px 16px 6px}
+.scard header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0 0 6px}
+.scard h3{font-size:20px}
+.scard header .m{font-size:13px;color:var(--mute)}
+.up{color:var(--heat)}.down{color:var(--real)}
+.thing{padding:12px 0;border-top:1px solid var(--line)}
+.thing .tt{font-weight:600;font-size:17px;text-decoration:none}
+.thing .tt:hover{text-decoration:underline}
+.thing .meta{font-size:13px;color:var(--mute);margin:2px 0 6px}
+.thing ul{margin:0;padding-left:18px;font-size:14px}
+.thing li{margin:0 0 4px}
+.thing .dt{color:var(--mute);font-size:12px;margin-right:6px;font-variant-numeric:tabular-nums}
+.thing .lab{font-size:12px;font-weight:600;color:var(--real);margin:6px 0 2px}
+.thing .lab.f{color:var(--ok)}
+.thing .none{font-size:14px;color:var(--mute);font-style:italic}
+.thing .rel{font-size:12px;color:var(--mute);margin-top:6px}
+.thing details summary{cursor:pointer;font-size:13px;color:var(--mute)}
+</style>
+<section id="summary" class="view">
+  <div class="h2row"><h2 id="s-title">总结</h2><span class="muted small" id="s-sub"></span></div>
+  <div class="pbar">
+    <div class="seg" role="group" aria-label="期间长度">
+      <button type="button" data-k="month" aria-pressed="true">月</button><button type="button" data-k="half" aria-pressed="false">半年</button><button type="button" data-k="year" aria-pressed="false">年</button>
+    </div>
+    <label class="small muted">期间 <select id="s-period"></select></label>
+  </div>
+  <p class="muted small snote" id="s-note"></p>
+  <div class="sgrid" id="s-cards"><p class="empty">载入中…</p></div>
+</section>
+
+<section id="now" class="view" hidden>
   <div class="cols">
     <div>
       <div class="h2row"><h2>维基百科今日热榜</h2><span class="muted small" id="now-date"></span></div>
@@ -268,14 +308,30 @@ code{background:var(--panel);padding:1px 5px;border-radius:5px;font-size:.92em;o
   <h3>注意力从哪里来</h3>
   <ul>
     <li><b>维基百科每日前 1,000 名</b>（英文版，Wikimedia Pageviews API）：真实的浏览次数，从 2015 年 7 月开始。</li>
-    <li><b>Google 热搜</b>（14 个国家的 RSS）：每小时一次快照。Google 只给大概量级，而且没有历史，所以历史从这个网站开始运行那天累积。</li>
+    <li><b>Google 热搜</b>（14 个国家的 RSS）：每次运行一次快照。Google 只给大概量级，而且没有历史，所以历史从这个网站开始运行那天累积。</li>
+    <li><b>YouTube 热门榜</b>（10 个地区，YouTube Data API）：总榜每次运行抓一次，各类别的榜每天一次。同样没有历史。</li>
   </ul>
   <h3>现实从哪里来</h3>
   <p>维基百科的 <b>Current events</b> 页面：编辑每天依据新闻来源整理全球发生的事，每条事件都归在一个类别和一个「故事」底下，例如「俄乌战争 › 基辅空袭」。程序从句子里抽出报道的死亡和受伤人数。</p>
   <h3>热门条目怎么对应到事件</h3>
   <p>某天热门的条目，如果在前 3 天内被任何事件提到（作为故事、主题或句中的链接），就算对应。对应不到的，多半是娱乐、体育、名人新闻，或纯粹的好奇。</p>
-  <h3>机器人过滤</h3>
-  <p>真人的浏览有相当大的比例来自手机。某个条目当天的手机端占比如果低于 10%，就视为疑似自动流量，从热榜上剔除。被剔除的条目可以在 <code>data/filtered.json</code> 查到。</p>
+  <h3>期间总结怎么挑出来</h3>
+  <ul>
+    <li><b>升温</b>：一个条目这个月的浏览量，达到它过去 6 个月平均水平的 2 倍以上，才算「升温」。只看总量的话，娱乐永远排第一；跟自己的平常比，政治、科学这些领域的突发事件才挑得出来。</li>
+    <li><b>同一件事</b>：同一个月里升温的条目，被当天发生的事记在同一个故事下，或在同一句新闻里一起出现、走势也相近，就合并成一件事。只是同一天一起变热不算，因为毫不相关的事常常同一天爆红。</li>
+    <li><b>发生了什么</b>：期间内跟这件事有关的新闻记录，挑引用来源最多的 3 则，按日期排列。<b>后来怎样</b>：期间结束后还有几则相关记录、最近一则是什么。</li>
+    <li><b>半年、一年</b>：把各个月升温的事加总。</li>
+    <li>2015 年下半年没有满 6 个月的历史可以比较，结果比较粗略。还没分类的条目会先放在「待分类」，程序每天往回补分类。</li>
+  </ul>
+  <h3>数据清理</h3>
+  <p>原始的热榜在使用前会先去掉以下几类，网站上看不到它们：</p>
+  <div class="health" id="cleaning"></div>
+  <ul>
+    <li><b>非条目页面</b>：首页、搜索页、讨论页等等，不是任何一件事。</li>
+    <li><b>疑似机器人</b>：真人的浏览有相当比例来自手机。条目当天的手机占比低于 10%，就视为自动流量。被剔除的条目可以在 <code>data/filtered.json</code> 查到。</li>
+    <li><b>成人内容</b>：色情网站和相关条目整个移除，也不列出标题。它们不是发生的事件，对了解世界上正在发生什么没有帮助。</li>
+    <li><b>疑似自动流量（人工审核）</b>：几个冷门条目每天的浏览量几乎完全一样，判断是程序在访问。它们仍留在每日热榜，但不计入任何领域，也不会出现在总结里。</li>
+  </ul>
   <h3>限制</h3>
   <ul>
     <li>英文维基百科偏向英语世界、学生和网络使用者，不等于全人类的注意力。</li>

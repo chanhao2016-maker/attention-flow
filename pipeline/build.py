@@ -25,7 +25,8 @@ import duckdb
 import pyarrow as pa
 
 from parse_events import parse_all
-from domains import DOMAINS, EXCLUDED, LABELS, YOUTUBE_DOMAIN, classify
+from domains import ADULT_TITLES, DOMAINS, EXCLUDED, LABELS, YOUTUBE_DOMAIN, classify
+from summary import build_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
@@ -147,6 +148,31 @@ def load_domains(con):
     auto = json.loads((ROOT / "config" / "automated_articles.json").read_text(encoding="utf-8"))
     con.register("t_auto", pa.table({"article": [k for k in auto if not k.startswith("_")]}, schema=pa.schema([("article", pa.string())])))
     con.execute("CREATE OR REPLACE TABLE automated AS SELECT * FROM t_auto")
+
+    # Data cleaning: adult content is removed from everything the site shows. It is not an event and
+    # does not help anyone understand what is happening, so only its size is reported, never titles.
+    con.register("t_adult", pa.table({"article": sorted(ADULT_TITLES)}))
+    con.execute("""CREATE OR REPLACE TABLE adult_articles AS
+                   SELECT article FROM article_domain WHERE domain = 'adult' UNION SELECT article FROM t_adult""")
+    con.execute("""
+        CREATE OR REPLACE TABLE cleaning AS
+        WITH c AS (
+          SELECT date, views,
+                 CASE WHEN is_noise THEN 'noise'
+                      WHEN article IN (SELECT article FROM adult_articles) THEN 'adult'
+                      WHEN coalesce(mobile_share, 1) < 0.10 THEN 'bot'
+                      WHEN article IN (SELECT article FROM automated) THEN 'automated'
+                      ELSE 'kept' END AS step, article
+          FROM top_checked)
+        SELECT step, count(DISTINCT article) AS articles, sum(views) AS views,
+               sum(views) / (SELECT sum(views) FROM c) AS share,
+               sum(views) FILTER (WHERE date > (SELECT max(date) FROM c) - 7)
+                 / (SELECT sum(views) FROM c WHERE date > (SELECT max(date) FROM c) - 7) AS share_week
+        FROM c GROUP BY step""")
+    con.execute("""
+        CREATE OR REPLACE TABLE top_daily AS
+        SELECT date, article, views, mobile_share, row_number() OVER (PARTITION BY date ORDER BY views DESC) AS rank
+        FROM top_daily WHERE article NOT IN (SELECT article FROM adult_articles)""")
 
     # YouTube trending charts
     charts, cats, videos = [], [], {}
@@ -356,6 +382,7 @@ def export(con):
     # articles held back by the bot check, so the filter can be inspected
     dump("filtered.json", q(con, """SELECT article, count(*) AS days, max(views) AS max_views, round(avg(mobile_share), 3) AS avg_mobile_share
                                     FROM top_checked WHERE NOT is_noise AND mobile_share < 0.10
+                                      AND article NOT IN (SELECT article FROM adult_articles)
                                     GROUP BY article ORDER BY days DESC, max_views DESC LIMIT 200"""))
     years = [r[0] for r in con.execute("SELECT DISTINCT year(date) FROM top_daily ORDER BY 1").fetchall()]
     ev_years = [r[0] for r in con.execute("SELECT DISTINCT year(date) FROM events ORDER BY 1").fetchall()]
@@ -399,6 +426,7 @@ def export(con):
         dump("story_detail.json", detail)
 
     export_domains(con, latest)
+    print("summary:", build_summary(con, SITE, RAW, latest))
 
     health = q(con, """
         SELECT 'wikipedia_top' AS source, min(date)::VARCHAR AS first, max(date)::VARCHAR AS last, count(DISTINCT date) AS units, 'days' AS unit FROM raw_top
@@ -461,6 +489,7 @@ def export_domains(con, latest):
               GROUP BY 1, 2
             ) WHERE rk <= 3 ORDER BY domain, rk""")
         yt["daily"] = q(con, "SELECT date, domain, round(share, 4) AS share FROM yt_domain_daily ORDER BY date, domain")
+    dump("cleaning.json", q(con, "SELECT step, articles, views, round(share, 5) AS share, round(share_week, 5) AS share_week FROM cleaning"))
     dump("lockstep_candidates.json", q(con, "SELECT * FROM lockstep_candidates ORDER BY correlation DESC"))
     dump("domains.json", {
         "order": DOMAINS, "labels": LABELS, "date": latest,

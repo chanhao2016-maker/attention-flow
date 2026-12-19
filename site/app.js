@@ -126,7 +126,7 @@ function renderDomains() {
   const hasYT = heat.length > 0;
   const ex = Object.fromEntries((D.excluded || []).map((r) => [r.domain, r.share_of_all]));
   $('#dom-note').textContent = `${D.date} 为止 · 已分类 ${pct(D.coverage_week)} 的浏览量`;
-  $('#dom-excluded').textContent = `不计入任何领域：成人内容 ${pct(ex.adult || 0)}、消歧义页 ${pct(ex.disambig || 0)}、疑似自动流量 ${pct(ex.automated || 0)}（占全部热门浏览量；疑似自动流量为人工审核的名单）。`;
+  $('#dom-excluded').textContent = `不计入任何领域：消歧义页 ${pct(ex.disambig || 0)}、疑似自动流量 ${pct(ex.automated || 0)}（占热门浏览量）。成人内容已在数据清理时整个移除，见「定义与数据」。`;
   const max = Math.max(...Object.values(wk), ...Object.values(yt), .01);
   $('#dom-cmp').replaceChildren(...order.filter((d) => wk[d] || yt[d]).sort((a, b) => (wk[b] || 0) - (wk[a] || 0)).map((d) => el('div', {class: 'cmp-row'},
     el('div', {}, D.labels[d]),
@@ -322,14 +322,93 @@ function renderHealth() {
     el('div', {class: 'muted small'}, [s.first, s.last].filter(Boolean).map((x) => x.slice(0, 10)).join(' → ')))));
 }
 
+
+// ---------- SUMMARY (main page) ----------
+const ss = {kind: 'month', id: null, cache: {}};
+const md = (d) => String(d).slice(5).replace('-', '/');
+function fillPeriods() {
+  const list = state.sindex.filter((p) => p.kind === ss.kind);
+  if (!list.some((p) => p.id === ss.id)) ss.id = list.length ? list[0].id : null;
+  $('#s-period').replaceChildren(...list.map((p) => el('option', {value: p.id}, p.label + (p.partial && p.end > p.data_end ? `（至 ${md(p.data_end)}）` : ''))));
+  $('#s-period').value = ss.id;
+  for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.k === ss.kind));
+}
+async function renderSummary() {
+  if (!state.sindex || !ss.id) return;
+  const p = state.sindex.find((x) => x.id === ss.id);
+  const box = $('#s-cards');
+  let S = ss.cache[ss.id];
+  if (!S) {
+    box.replaceChildren(el('p', {class: 'empty'}, '载入中…'));
+    try { S = ss.cache[ss.id] = await json('summary/' + ss.id + '.json'); }
+    catch (e) { box.replaceChildren(el('p', {class: 'empty'}, '载入失败：' + e.message)); return; }
+  }
+  if (ss.id !== p.id) return;
+  const prevWord = {month: '上个月', half: '上一个半年', year: '前一年'}[p.kind];
+  $('#s-title').textContent = p.label + (p.partial && p.end > p.data_end ? '（进行中）' : '');
+  $('#s-sub').textContent = `${p.start} → ${p.data_end}`;
+  const notes = [`各领域里关注度比平常明显升高的事，按浏览量排列。领域比例是该期间维基热门浏览量的分布，箭头是和${prevWord}相比。`];
+  if (p.coverage < 0.9) notes.push(`这段期间有 ${pct(1 - p.coverage)} 的浏览量还没分类，部分事情暂时放在「待分类」，之后会自动归位。`);
+  if (p.short_baseline) notes.push('这是数据最开头的几个月，没有满 6 个月的历史可以比较，结果比较粗略。');
+  $('#s-note').textContent = notes.join(' ');
+  const order = [...state.domains.order, 'unclassified'];
+  const labels = {...state.domains.labels, unclassified: '待分类'};
+  const cards = order.filter((d) => S.domains[d] && (S.domains[d].items.length || d !== 'unclassified')).map((d) => {
+    const D = S.domains[d];
+    const ch = D.share_prev == null ? null : D.share - D.share_prev;
+    const head = el('header', {}, el('h3', {}, labels[d]),
+      d === 'unclassified' ? el('span', {class: 'm'}, '还在等主题模型分类的条目') :
+        el('span', {class: 'm num'}, '维基浏览 ' + pct(D.share),
+          ch == null || Math.abs(ch) < 0.002 ? '' : el('span', {class: ch > 0 ? 'up' : 'down'}, (ch > 0 ? ' ▲' : ' ▼') + pct(Math.abs(ch))),
+          D.events ? ` · 新闻记录 ${nf.format(D.events)} 则` : ''));
+    const items = D.items.length ? D.items.map((t) => thingEl(t, p)) : [el('p', {class: 'none', style: 'padding:10px 0;border-top:1px solid var(--line);margin:0'}, '这段期间没有明显升温的事。')];
+    return el('article', {class: 'scard', style: `--c:${DCOL[d] || 'var(--calm)'}`}, head, ...items);
+  });
+  box.replaceChildren(...cards);
+}
+function noEvent(t, p) {
+  // Current events lists deaths on a separate page, so a death is read from the article's description
+  const m = /[–-]\s*(\d{4})\)?\s*$/.exec(t.description || '');
+  const died = m && +m[1] >= +p.start.slice(0, 4) && +m[1] <= +p.end.slice(0, 4);
+  return died ? `逝世（条目描述的卒年是 ${m[1]} 年）。新闻记录把逝世列在另一页，这里没有对应的句子。`
+              : '新闻记录里没有对应的事件。影视上映、名人、网络话题通常不会被记录。';
+}
+function thingEl(t, p) {
+  const seen = new Set([t.title]);
+  const rel = t.members.map((m) => m[0]).filter((n) => !seen.has(n) && seen.add(n)).slice(0, 5);
+  const sig = t.signals && (t.signals.google || t.signals.youtube)
+    ? ` · Google 热搜 ${t.signals.google} 次 · YouTube 热门标题 ${t.signals.youtube} 次` : '';
+  return el('div', {class: 'thing'},
+    el('a', {class: 'tt', href: wiki(t.article), target: '_blank', rel: 'noopener'}, t.title),
+    el('div', {class: 'meta num'}, `${short(t.views)} 次浏览 · 平常的 ${t.lift >= 100 ? Math.round(t.lift) : t.lift} 倍` + sig + (t.description ? ' · ' + t.description : '')),
+    t.happened.length
+      ? [el('div', {class: 'lab'}, '发生了什么'), el('ul', {}, t.happened.map((e) => el('li', {}, el('span', {class: 'dt'}, md(e.date)), e.text)))]
+      : el('div', {class: 'none'}, noEvent(t, p)),
+    t.followed ? el('details', {},
+      el('summary', {}, `后来：之后还有 ${nf.format(t.followed.n)} 则相关记录，最近一则在 ${t.followed.last}`),
+      el('ul', {}, t.followed.latest.map((x) => el('li', {}, x)))) : null,
+    rel.length ? el('div', {class: 'rel'}, '一起升温的条目：' + rel.join('、')) : null);
+}
+for (const b of document.querySelectorAll('.seg button')) b.addEventListener('click', () => { ss.kind = b.dataset.k; ss.id = null; fillPeriods(); renderSummary(); });
+$('#s-period').addEventListener('change', (e) => { ss.id = e.target.value; renderSummary(); });
+
+function renderCleaning() {
+  const C = Object.fromEntries((state.cleaning || []).map((r) => [r.step, r]));
+  const lbl = {noise: '非条目页面', bot: '疑似机器人', adult: '成人内容', automated: '疑似自动流量（不计入领域）'};
+  $('#cleaning').replaceChildren(...['noise', 'bot', 'adult', 'automated'].filter((k) => C[k]).map((k) => el('div', {},
+    el('span', {class: 'muted small'}, lbl[k]), el('b', {class: 'num'}, pct(C[k].share)),
+    el('span', {class: 'small'}, '的热榜浏览量'), el('div', {class: 'muted small'}, `${nf.format(C[k].articles)} 个条目 · 最近 7 天 ${pct(C[k].share_week || 0)}`))));
+}
+
 // ---------- routing ----------
-const VIEWS = ['now', 'domains', 'history', 'radar', 'story', 'about'];
+const VIEWS = ['summary', 'now', 'domains', 'history', 'radar', 'story', 'about'];
 function route() {
-  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'now';
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'summary';
   for (const id of VIEWS) $('#' + id).hidden = id !== v;
   for (const a of document.querySelectorAll('.tabs a')) {
     if (a.getAttribute('href') === '#' + v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
+  if (v === 'summary') renderSummary();
   if (v === 'now' && state.now) renderShare();
   if (v === 'domains') renderDomains();
   if (v === 'radar' && state.stories) renderRadar();
@@ -342,10 +421,11 @@ $('#day-form').addEventListener('submit', (e) => { e.preventDefault(); if ($('#d
 
 (async () => {
   try {
-    [state.now, state.stories, state.weekly, state.health, state.manifest, state.domains] = await Promise.all(
-      ['now.json', 'stories.json', 'weekly_top.json', 'health.json', 'manifest.json', 'domains.json'].map(json));
+    [state.now, state.stories, state.weekly, state.health, state.manifest, state.domains, state.sindex, state.cleaning] = await Promise.all(
+      ['now.json', 'stories.json', 'weekly_top.json', 'health.json', 'manifest.json', 'domains.json', 'summary/index.json', 'cleaning.json'].map(json));
   } catch (e) {
     $('#hot-list').replaceChildren(el('li', {class: 'empty'}, '数据载入失败：' + e.message));
+    $('#s-cards').replaceChildren(el('p', {class: 'empty'}, '数据载入失败：' + e.message));
     return;
   }
   const ls = state.now.linked_share || [];
@@ -358,6 +438,8 @@ $('#day-form').addEventListener('submit', (e) => { e.preventDefault(); if ($('#d
   $('#day-q').value = state.now.date;
   renderNow();
   renderHealth();
+  renderCleaning();
+  fillPeriods();
   route();
   let w = innerWidth;
   new ResizeObserver(() => { if (Math.abs(innerWidth - w) > 40) { w = innerWidth; route(); } }).observe(document.body);
