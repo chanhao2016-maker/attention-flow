@@ -36,7 +36,7 @@ Google Trends ──▶ fetch_trends.py       14 国热搜快照                
 | `pipeline/fetch_trends.py` | Google 热搜 RSS 快照，只在有变化时存完整内容 |
 | `pipeline/fetch_youtube.py` | YouTube 热门榜快照（需要 API key） |
 | `pipeline/fetch_topics.py` | 给每个热门条目加上主题和简短描述，用来分领域 |
-| `pipeline/domains.py` | 九个领域的定义和对照规则 |
+| `pipeline/domains.py` | 十个领域的定义和对照规则 |
 | `pipeline/build.py` | 全部的定义和转换逻辑，输出网站数据 |
 | `site/` | 静态网站 |
 | `.github/workflows/update.yml` | 排程：抓取 → commit → build → 部署 |
@@ -73,7 +73,7 @@ Google Trends ──▶ fetch_trends.py       14 国热搜快照                
 
 ---
 
-## 九个领域
+## 十个领域
 
 | 领域 | 包含 |
 |---|---|
@@ -86,17 +86,22 @@ Google Trends ──▶ fetch_trends.py       14 国热搜快照                
 | 科学 | 物理、生物、太空、地球科学、基础研究 |
 | 健康 | 疾病、医疗、药物、公共卫生 |
 | 文明 | 人类长期的进步或退步：历史、社会、教育、宗教与哲学、人权、长寿 |
+| 灾难与意外 | 地震、水灾、风灾、火灾、爆炸、空难与交通事故、建筑倒塌、大停电 |
 
 另有三个「分不进领域」的类别：人物（只知道是传记）、地方（国家和城市本身）、其他。
+成人内容和消歧义页**不计入任何领域**，也不算进领域比例的分母；网站另外显示它们占全部热门浏览量的比例。
 
 **怎么分**（`pipeline/domains.py`）：
 1. Wikimedia 的主题模型给每个条目约 64 个主题中的几个，附信心分数；同一领域的主题分数加总，取最高的领域。
 2. 人物条目，以及模型只认出「传记」或「地方」的条目，改用条目的一行简短描述判断（例如「Prime Minister of Israel」→ 政治、「British boxer」→ 体育）。
+   灾难与意外、成人内容、消歧义页，主题模型没有对应的主题，一律由描述判断。
 3. YouTube 用上传者为视频选的类别。
 
 网站「领域」页的每个条目都标明是用哪种方法分的。
 
-**YouTube**：`pipeline/fetch_youtube.py` 读取 10 个大地区的热门榜，合并成全球的领域比例（网站不显示国家）。需要在 repo 的 Actions secrets 设定 `YOUTUBE_API_KEY`。YouTube 不提供历史，历史从开始收集那天累积。
+**YouTube**：`pipeline/fetch_youtube.py` 读取 10 个大地区的热门榜（网站不显示国家）。需要在 repo 的 Actions secrets 设定 `YOUTUBE_API_KEY`。YouTube 不提供历史，历史从开始收集那天累积。
+- 总热门榜本身大部分是娱乐，用它比较领域会失真，所以领域比较改用**各类别自己的热门榜**（每天一次，每地区每类前 10 名）。
+- **YouTube 热度** = 每个类别热门榜前 10 名视频「平均每小时增加的播放量」（播放量 ÷ 发布至今的小时数）的中位数，按领域加总后的比例。
 
 ---
 

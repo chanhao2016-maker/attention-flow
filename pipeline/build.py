@@ -25,7 +25,7 @@ import duckdb
 import pyarrow as pa
 
 from parse_events import parse_all
-from domains import DOMAINS, LABELS, YOUTUBE_DOMAIN, classify
+from domains import DOMAINS, EXCLUDED, LABELS, YOUTUBE_DOMAIN, classify
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
@@ -138,7 +138,7 @@ def load_domains(con):
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             for line in fh:
                 r = json.loads(line)
-                d, how = classify(r["t"], r.get("d"))
+                d, how = classify(r["t"], r.get("d"), r["a"])
                 ad[r["a"]] = (d, how, r.get("d"))
     con.register("t_ad", pa.table({"article": list(ad), "domain": [v[0] for v in ad.values()],
                                    "how": [v[1] for v in ad.values()], "description": [v[2] for v in ad.values()]},
@@ -146,13 +146,15 @@ def load_domains(con):
     con.execute("CREATE OR REPLACE TABLE article_domain AS SELECT * FROM t_ad")
 
     # YouTube trending charts
-    charts, videos = [], {}
+    charts, cats, videos = [], [], {}
     for f in sorted((RAW / "youtube").glob("*/*.jsonl.gz")):
         with gzip.open(f, "rt", encoding="utf-8") as fh:
             for line in fh:
                 r = json.loads(line)
                 if r["kind"] == "video":
                     videos[r["id"]] = (r["title"], r["channel"], r["category"], r["published"])
+                elif r["kind"] == "cat":
+                    cats += [(r["t"], r["region"], r["category"], *v) for v in r["v"]]
                 else:
                     charts += [(r["t"], r["region"], *v) for v in r["v"]]
     ccols = ["t", "region", "video", "rank", "views", "likes", "comments"]
@@ -160,11 +162,19 @@ def load_domains(con):
                                   schema=pa.schema([("t", pa.string()), ("region", pa.string()), ("video", pa.string()),
                                                     ("rank", pa.int32()), ("views", pa.int64()), ("likes", pa.int64()), ("comments", pa.int64())])))
     con.execute("CREATE OR REPLACE TABLE yt_chart AS SELECT * REPLACE (t::TIMESTAMPTZ AS t) FROM t_yc")
+    kcols = ["t", "region", "category", "video", "rank", "views", "likes", "comments"]
+    con.register("t_yk", pa.table({k: [c[i] for c in cats] for i, k in enumerate(kcols)},
+                                  schema=pa.schema([("t", pa.string()), ("region", pa.string()), ("category", pa.string()), ("video", pa.string()),
+                                                    ("rank", pa.int32()), ("views", pa.int64()), ("likes", pa.int64()), ("comments", pa.int64())])))
+    con.execute("CREATE OR REPLACE TABLE yt_cat AS SELECT * REPLACE (t::TIMESTAMPTZ AS t) FROM t_yk")
     con.register("t_yv", pa.table({"video": list(videos), "title": [v[0] for v in videos.values()],
                                    "channel": [v[1] for v in videos.values()], "category": [v[2] for v in videos.values()],
+                                   "published": [v[3] for v in videos.values()],
                                    "domain": [YOUTUBE_DOMAIN.get(v[2] or "", "other") for v in videos.values()]},
-                                  schema=pa.schema([(k, pa.string()) for k in ["video", "title", "channel", "category", "domain"]])))
-    con.execute("CREATE OR REPLACE TABLE yt_video AS SELECT * FROM t_yv")
+                                  schema=pa.schema([(k, pa.string()) for k in ["video", "title", "channel", "category", "published", "domain"]])))
+    con.execute("CREATE OR REPLACE TABLE yt_video AS SELECT * REPLACE (published::TIMESTAMPTZ AS published) FROM t_yv")
+    con.register("t_cm", pa.table({"category": list(YOUTUBE_DOMAIN), "domain": list(YOUTUBE_DOMAIN.values())}))
+    con.execute("CREATE OR REPLACE TABLE yt_catmap AS SELECT * FROM t_cm")
 
 
 DOMAIN_SQL = """
@@ -173,15 +183,34 @@ CREATE OR REPLACE TABLE top_domain AS
 SELECT t.date, t.article, t.views, t.rank, ad.domain, ad.how, ad.description
 FROM top_daily t LEFT JOIN article_domain ad USING (article);
 
--- weekly share of attention per domain, among classified views, plus how much is classified
+-- weekly share of attention per domain, among classified views, plus how much is classified.
+-- Adult sites and disambiguation pages are not a domain of attention: left out of the shares.
 CREATE OR REPLACE TABLE domain_weekly AS
 WITH w AS (
-  SELECT date_trunc('week', date)::DATE AS week, domain, sum(views) AS views FROM top_domain GROUP BY ALL
+  SELECT date_trunc('week', date)::DATE AS week, domain, sum(views) AS views FROM top_domain
+  WHERE domain IS NULL OR domain NOT IN ('adult', 'disambig') GROUP BY ALL
 ), tot AS (
   SELECT week, sum(views) AS all_views, sum(views) FILTER (WHERE domain IS NOT NULL) AS classified FROM w GROUP BY week
 )
 SELECT w.week, w.domain, w.views, w.views / tot.classified AS share, tot.classified / tot.all_views AS coverage
 FROM w JOIN tot USING (week) WHERE w.domain IS NOT NULL;
+
+-- YouTube heat per domain, from each category's own daily chart: for every (region, category)
+-- chart, the median speed of its top videos (views per hour since published); a domain's heat
+-- is the sum over its categories and regions. Share = a domain's heat / all heat that day.
+CREATE OR REPLACE TABLE yt_heat AS
+WITH v AS (
+  SELECT k.t::DATE AS date, k.region, k.category, k.video, k.views,
+         k.views / greatest(epoch(k.t - y.published) / 3600, 1) AS per_hour
+  FROM yt_cat k JOIN yt_video y USING (video)
+), chart AS (
+  SELECT date, region, category, median(per_hour) AS speed FROM v GROUP BY ALL
+), d AS (
+  SELECT date, coalesce(m.domain, 'other') AS domain, sum(speed) AS heat
+  FROM chart LEFT JOIN yt_catmap m USING (category)
+  GROUP BY ALL
+)
+SELECT *, heat / sum(heat) OVER (PARTITION BY date) AS share FROM d;
 
 -- YouTube: share of trending-chart places per domain, per day (all regions and snapshots together)
 CREATE OR REPLACE TABLE yt_domain_daily AS
@@ -368,20 +397,38 @@ def export(con):
     return latest
 
 
+EXCL = "(" + ", ".join(f"'{e}'" for e in sorted(EXCLUDED)) + ")"
+
+
 def export_domains(con, latest):
     since = f"DATE '{latest}' - 6"
     week = q(con, f"""
-        WITH x AS (SELECT domain, sum(views) AS views FROM top_domain WHERE date > {since} AND domain IS NOT NULL GROUP BY domain)
+        WITH x AS (SELECT domain, sum(views) AS views FROM top_domain WHERE date > {since} AND domain IS NOT NULL
+                   AND domain NOT IN {EXCL} GROUP BY domain)
         SELECT domain, views, views / sum(views) OVER () AS share FROM x ORDER BY views DESC""")
+    excluded = q(con, f"""
+        SELECT domain, sum(views) / (SELECT sum(views) FROM top_domain WHERE date > {since}) AS share_of_all
+        FROM top_domain WHERE date > {since} AND domain IN {EXCL} GROUP BY domain""")
     cov = con.execute(f"SELECT sum(views) FILTER (WHERE domain IS NOT NULL) / sum(views) FROM top_domain WHERE date > {since}").fetchone()[0]
     top = q(con, f"""
         SELECT * FROM (
           SELECT domain, article, sum(views) AS views, any_value(description) AS description, any_value(how) AS how,
                  row_number() OVER (PARTITION BY domain ORDER BY sum(views) DESC) AS rk
-          FROM top_domain WHERE date > {since} AND domain IS NOT NULL GROUP BY domain, article
+          FROM top_domain WHERE date > {since} AND domain IS NOT NULL AND domain NOT IN {EXCL} GROUP BY domain, article
         ) WHERE rk <= 6 ORDER BY domain, rk""")
     yt_latest = con.execute("SELECT max(t) FROM yt_chart").fetchone()[0]
-    yt = {"latest": yt_latest, "share": [], "top": [], "daily": []}
+    yt = {"latest": yt_latest, "share": [], "top": [], "daily": [], "heat": [], "heat_top": [], "heat_date": None}
+    hd = con.execute("SELECT max(date) FROM yt_heat").fetchone()[0]
+    if hd:
+        yt["heat_date"] = hd
+        yt["heat"] = q(con, f"SELECT domain, round(heat) AS heat, round(share, 4) AS share FROM yt_heat WHERE date = DATE '{hd}' ORDER BY heat DESC")
+        yt["heat_top"] = q(con, f"""
+            SELECT * FROM (
+              SELECT y.domain, k.video, any_value(y.title) AS title, any_value(y.channel) AS channel, max(k.views) AS views,
+                     round(max(k.views / greatest(epoch(k.t - y.published) / 3600, 1))) AS per_hour,
+                     row_number() OVER (PARTITION BY y.domain ORDER BY max(k.views / greatest(epoch(k.t - y.published) / 3600, 1)) DESC) AS rk
+              FROM yt_cat k JOIN yt_video y USING (video) WHERE k.t::DATE = DATE '{hd}' GROUP BY y.domain, k.video
+            ) WHERE rk <= 3 ORDER BY domain, rk""")
     if yt_latest:
         yt["share"] = q(con, """
             WITH g AS (SELECT coalesce(v.domain, 'other') AS domain, count(*) AS places
@@ -398,7 +445,7 @@ def export_domains(con, latest):
         yt["daily"] = q(con, "SELECT date, domain, round(share, 4) AS share FROM yt_domain_daily ORDER BY date, domain")
     dump("domains.json", {
         "order": DOMAINS, "labels": LABELS, "date": latest,
-        "week": week, "coverage_week": cov,
+        "week": week, "coverage_week": cov, "excluded": excluded,
         "weekly": q(con, "SELECT week, domain, round(share, 4) AS share, round(coverage, 3) AS coverage FROM domain_weekly ORDER BY week, domain"),
         "top": top, "youtube": yt,
         "method": q(con, "SELECT how, count(*) AS n FROM article_domain GROUP BY how ORDER BY n DESC"),

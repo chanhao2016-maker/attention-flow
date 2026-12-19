@@ -8,8 +8,16 @@ Needs a YouTube Data API v3 key in the environment variable YOUTUBE_API_KEY (a G
 Actions secret). Without it the script says so and exits cleanly.
 Cost: 1 quota unit per region per run (the free quota is 10,000 units a day).
 
+Two kinds of chart:
+  overall    the main trending chart, top 50 per region, every run
+  category   each category's own chart, top 10 per region, once a day
+The overall chart is mostly entertainment by construction, so comparing domains uses the
+category charts: how fast the top videos of each category are gathering views.
+Cost: 10 units per run, plus about 150 once a day (the free quota is 10,000 a day).
+
 Output: data/raw/youtube/YYYY/MM-DD.jsonl.gz
-  {"kind": "chart", "t", "region", "v": [[video_id, rank, views, likes, comments], ...]}   every run
+  {"kind": "chart", "t", "region", "v": [[video_id, rank, views, likes, comments], ...]}
+  {"kind": "cat", "t", "region", "category", "v": [...]}                                   once a day
   {"kind": "video", "id", "title", "channel", "category", "published"}                     first time a video is seen that day
 """
 import gzip
@@ -25,10 +33,24 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw" / "youtube"
 API = "https://www.googleapis.com/youtube/v3/videos"
 REGIONS = ["US", "IN", "BR", "ID", "MX", "JP", "DE", "GB", "NG", "KR"]
+CATEGORIES = ["1", "2", "10", "15", "17", "19", "20", "22", "23", "24", "25", "26", "27", "28", "29"]
 
 
 def num(x):
     return int(x) if str(x).isdigit() else None
+
+
+def get_chart(key, region, category=None, n=50):
+    params = {"part": "snippet,statistics", "chart": "mostPopular", "regionCode": region, "maxResults": n, "key": key}
+    if category:
+        params["videoCategoryId"] = category
+    try:
+        r = requests.get(API, params=params, timeout=30)
+    except requests.RequestException as e:
+        return None, type(e).__name__
+    if r.status_code != 200:
+        return None, r.status_code  # never print the URL: it contains the key
+    return r.json().get("items", []), None
 
 
 def main():
@@ -39,23 +61,17 @@ def main():
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     out = RAW / f"{now.year}" / f"{now:%m-%d}.jsonl.gz"
     out.parent.mkdir(parents=True, exist_ok=True)
-    seen = set()
+    seen, have_cats = set(), False
     if out.exists():
         with gzip.open(out, "rt", encoding="utf-8") as f:
-            seen = {json.loads(l)["id"] for l in f if '"kind": "video"' in l}
-    ok = 0
+            for l in f:
+                r = json.loads(l)
+                if r["kind"] == "video":
+                    seen.add(r["id"])
+                have_cats |= r["kind"] == "cat"
+    ok = cats = 0
     with gzip.open(out, "at", encoding="utf-8") as f:
-        for region in REGIONS:
-            params = {"part": "snippet,statistics", "chart": "mostPopular", "regionCode": region,
-                      "maxResults": 50, "key": key}
-            try:
-                r = requests.get(API, params=params, timeout=30)
-                r.raise_for_status()
-            except requests.RequestException as e:
-                # never print the URL: it contains the key
-                print(region, "failed:", getattr(e.response, "status_code", type(e).__name__))
-                continue
-            items = r.json().get("items", [])
+        def write(kind, region, items, category=None):
             chart = []
             for rank, it in enumerate(items, 1):
                 st, sn = it.get("statistics", {}), it.get("snippet", {})
@@ -65,9 +81,25 @@ def main():
                     f.write(json.dumps({"kind": "video", "id": it["id"], "title": sn.get("title"),
                                         "channel": sn.get("channelTitle"), "category": sn.get("categoryId"),
                                         "published": sn.get("publishedAt")}, ensure_ascii=False) + "\n")
-            f.write(json.dumps({"kind": "chart", "t": now.isoformat(timespec="minutes"), "region": region, "v": chart}) + "\n")
+            row = {"kind": kind, "t": now.isoformat(timespec="minutes"), "region": region, "v": chart}
+            if category:
+                row["category"] = category
+            f.write(json.dumps(row) + "\n")
+
+        for region in REGIONS:
+            items, err = get_chart(key, region)
+            if items is None:
+                print(region, "failed:", err)
+                continue
+            write("chart", region, items)
             ok += 1
-    print(f"{now:%Y-%m-%d %H:%M}Z  YouTube charts from {ok}/{len(REGIONS)} regions -> {out.relative_to(ROOT)}")
+            if not have_cats:  # once a day: every category's own chart
+                for c in CATEGORIES:
+                    items, err = get_chart(key, region, c, n=10)
+                    if items:  # some categories have no chart in some regions (404)
+                        write("cat", region, items, c)
+                        cats += 1
+    print(f"{now:%Y-%m-%d %H:%M}Z  YouTube: overall charts from {ok}/{len(REGIONS)} regions, {cats} category charts -> {out.relative_to(ROOT)}")
     if ok == 0:
         sys.exit(1)
 

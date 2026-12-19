@@ -125,7 +125,7 @@ button,input,select{font:inherit;color:inherit}
 .dom-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute);margin:8px 0 12px}
 .dom-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .cmp{display:grid;gap:8px}
-.cmp-row{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:4px 12px;align-items:center;font-size:14px}
+.cmp-row{display:grid;grid-template-columns:6em minmax(0,1fr);gap:4px 12px;align-items:center;font-size:14px}
 .cmp-row .bars{display:grid;gap:3px}
 .cmp-row .b{height:12px;border-radius:3px;min-width:2px}
 .cmp-row .v{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
@@ -144,12 +144,13 @@ button,input,select{font:inherit;color:inherit}
 </style>
 <section id="domains" class="view" hidden>
   <div class="h2row"><h2>注意力分给了哪些领域</h2><span class="muted small" id="dom-note"></span></div>
-  <p class="muted small" style="margin:-4px 0 16px;max-width:75ch">维基热门条目由 Wikimedia 的主题模型自动分类；人物和模型分不出的条目，改用条目的一行简短描述判断（例如「Prime Minister of Israel」→ 政治）。YouTube 用上传者为视频选的类别。会有分错的条目，每个条目旁注明了分类方法。</p>
+  <p class="muted small" style="margin:-4px 0 16px;max-width:75ch">维基热门条目由 Wikimedia 的主题模型自动分类；人物和模型分不出的条目，改用条目的一行简短描述判断（例如「Prime Minister of Israel」→ 政治）；灾难与意外、成人内容、消歧义页也由描述判断。YouTube 用上传者为视频选的类别。会有分错的条目，每个条目旁注明了分类方法。</p>
   <div class="cols">
     <div>
       <div class="h2row"><h2 style="font-size:20px">过去 7 天：查阅 vs 观看</h2></div>
-      <div class="cmp-key"><span>维基浏览量的比例</span><span class="yt">YouTube 热门榜的位置比例</span></div>
+      <div class="cmp-key"><span>维基浏览量的比例</span><span class="yt">YouTube 热度的比例</span></div>
       <div class="cmp" id="dom-cmp"></div>
+      <p class="muted small" id="dom-excluded"></p>
     </div>
     <div>
       <div class="h2row"><h2 style="font-size:20px">每周的领域比例（维基）</h2></div>

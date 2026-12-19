@@ -112,24 +112,29 @@ function renderShare() {
 
 // ---------- DOMAINS ----------
 const DCOL = {tech: '#2563eb', finance: '#059669', entertainment: '#ff5a36', life: '#eab308', sports: '#0891b2',
-  politics: '#be123c', science: '#7c3aed', health: '#ec4899', civilization: '#92400e', people: '#9aa0ae', places: '#b9bdc8', other: '#d4d6dc'};
-const HOW = {model: '主题模型', description: '简短描述', 'model (broad)': '主题模型（粗略）'};
+  politics: '#be123c', science: '#7c3aed', health: '#ec4899', civilization: '#92400e', disaster: '#4d7c0f', people: '#9aa0ae', places: '#b9bdc8', other: '#d4d6dc'};
+const HOW = {model: '主题模型', description: '简短描述', 'model (broad)': '主题模型（粗略）', list: '名单'};
 const pct = (x) => x == null ? '—' : (x * 100 >= 10 ? Math.round(x * 100) : (x * 100).toFixed(1)) + '%';
 function renderDomains() {
   const D = state.domains;
   if (!D) return;
   const order = [...D.order, 'people', 'places', 'other'];
   const wk = Object.fromEntries(D.week.map((r) => [r.domain, r.share]));
-  const yt = Object.fromEntries((D.youtube.share || []).map((r) => [r.domain, r.share]));
-  const hasYT = (D.youtube.share || []).length > 0;
+  // YouTube: heat from each category's own chart when we have it; it is the fair comparison
+  const heat = D.youtube.heat || [];
+  const yt = Object.fromEntries(heat.map((r) => [r.domain, r.share]));
+  const hasYT = heat.length > 0;
+  const ex = Object.fromEntries((D.excluded || []).map((r) => [r.domain, r.share_of_all]));
   $('#dom-note').textContent = `${D.date} 为止 · 已分类 ${pct(D.coverage_week)} 的浏览量`;
+  $('#dom-excluded').textContent = `不计入任何领域：成人内容 ${pct(ex.adult || 0)}、消歧义页 ${pct(ex.disambig || 0)}（占全部热门浏览量）。`;
   const max = Math.max(...Object.values(wk), ...Object.values(yt), .01);
   $('#dom-cmp').replaceChildren(...order.filter((d) => wk[d] || yt[d]).sort((a, b) => (wk[b] || 0) - (wk[a] || 0)).map((d) => el('div', {class: 'cmp-row'},
     el('div', {}, D.labels[d]),
     el('div', {class: 'bars'},
       el('div', {style: `display:flex;align-items:center;gap:8px`}, el('div', {class: 'b', style: `width:${(wk[d] || 0) / max * 85}%;background:${DCOL[d]}`}), el('span', {class: 'v'}, pct(wk[d]))),
       hasYT ? el('div', {style: `display:flex;align-items:center;gap:8px`}, el('div', {class: 'b', style: `width:${(yt[d] || 0) / max * 85}%;background:repeating-linear-gradient(45deg,${DCOL[d]} 0 3px,transparent 3px 6px);border:1px solid ${DCOL[d]}`}), el('span', {class: 'v'}, pct(yt[d]))) : null))));
-  if (!hasYT) $('#dom-cmp').append(el('p', {class: 'muted small'}, 'YouTube 数据从下一次自动运行开始收集。'));
+  if (!hasYT) $('#dom-cmp').append(el('p', {class: 'muted small'}, 'YouTube 各类别的热门榜每天收集一次，下一次自动运行后出现。'));
+  else $('#dom-cmp').append(el('p', {class: 'muted small'}, `YouTube 热度：${D.youtube.heat_date} 各类别热门榜前 10 名的视频，平均每小时增加的播放量，按领域加总后的比例。YouTube 没有「灾难」这个类别。`));
 
   $('#dom-legend').replaceChildren(...order.map((d) => el('span', {}, el('i', {style: `background:${DCOL[d]}`}), D.labels[d])));
   const weeks = [...new Set(D.weekly.map((r) => r.week))].sort();
@@ -154,7 +159,7 @@ function renderDomains() {
   }
   $('#dom-cov').textContent = `只画出至少 30% 浏览量已分类的周。目前分类了 ${nf.format((D.method || []).reduce((a, m) => a + m.n, 0))} 个条目。`;
 
-  const ytTop = d3.group(D.youtube.top || [], (r) => r.domain);
+  const ytTop = d3.group(hasYT ? D.youtube.heat_top : (D.youtube.top || []), (r) => r.domain);
   const top = d3.group(D.top, (r) => r.domain);
   $('#dom-cards').replaceChildren(...order.filter((d) => top.has(d) || ytTop.has(d)).map((d) => el('div', {class: 'dcard', style: `--c:${DCOL[d]}`},
     el('h3', {}, D.labels[d], el('span', {}, '维基 ' + pct(wk[d]) + (hasYT ? ' · YouTube ' + pct(yt[d]) : ''))),
@@ -163,7 +168,7 @@ function renderDomains() {
       el('span', {class: 'd'}, (r.description || '') + ' · ' + (HOW[r.how] || r.how))))),
     ytTop.has(d) ? el('div', {class: 'yt'}, el('b', {}, 'YouTube 热门'), ...ytTop.get(d).map((v) => el('div', {},
       el('a', {href: 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.video), target: '_blank', rel: 'noopener'}, v.title || v.video),
-      el('span', {class: 'muted small'}, ` · ${v.channel || ''} · ${v.regions} 个地区榜上`)))) : null)));
+      el('span', {class: 'muted small'}, ` · ${v.channel || ''} · ` + (v.per_hour != null ? `每小时 ${short(v.per_hour)} 次播放` : `${v.regions} 个地区榜上`))))) : null)));
 }
 
 // ---------- HISTORY (DuckDB-WASM over Parquet) ----------

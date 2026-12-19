@@ -8,12 +8,15 @@ Broad "catch-all" topics (ending in *) only count when nothing specific matched.
 YouTube: every video has one category chosen by its uploader.
 """
 
-DOMAINS = ["tech", "finance", "entertainment", "life", "sports", "politics", "science", "health", "civilization"]
+DOMAINS = ["tech", "finance", "entertainment", "life", "sports", "politics", "science", "health", "civilization", "disaster"]
 LABELS = {
     "tech": "科技", "finance": "金融", "entertainment": "娱乐", "life": "生活", "sports": "体育",
-    "politics": "政治", "science": "科学", "health": "健康", "civilization": "文明",
+    "politics": "政治", "science": "科学", "health": "健康", "civilization": "文明", "disaster": "灾难与意外",
     "people": "人物", "places": "地方", "other": "其他",
+    "adult": "成人内容", "disambig": "消歧义页",
 }
+# not a domain of attention: shown apart and left out of every share
+EXCLUDED = {"adult", "disambig"}
 
 # Wikimedia article topics -> domain  (https://www.mediawiki.org/wiki/ORES/Articletopic)
 TOPIC_DOMAIN = {
@@ -60,6 +63,12 @@ import re
 # "2012 mass shooting in Connecticut"). The topic model is weak on people and on crime, so the
 # description decides when the model only says "a biography" or "a place". Checked in this order.
 DESC_RULES = [
+    ("disambig", r"topics referred to by the same term|disambiguation"),
+    ("adult", r"pornograph|adult (video|film|website|entertainment)|sex (website|site)|\bporn"),
+    ("disaster", r"disaster|earthquake|tsunami|flood|hurricane|typhoon|cyclone|tornado|wildfire|bushfire|eruption|"
+                 r"landslide|avalanche|drought|famine|heatwave|heat wave|explosion|blast|(?<!market )(?<!stock )crash|"
+                 r"derailment|shipwreck|capsiz|sinking|(building|bridge|structural|mine|dam|stadium|roof) collapse|"
+                 r"stampede|accident|\bfire\b|blaze|power outage|blackout|oil spill|(gas|chemical|radiation) leak"),
     ("sports", r"footballer|football|soccer|basketball|baseball|cricket|boxer|boxing|wrestl|martial art|ufc|athlete|"
                r"tennis|golfer|racing|swimmer|olympi|sprinter|cyclist|coach|quarterback|\bplayer\b|sports?\b|"
                r"\bcup\b|championship|\bleague\b|tournament|grand prix|darts|snooker|chess"),
@@ -73,10 +82,11 @@ DESC_RULES = [
     ("health", r"physician|disease|disorder|syndrome|medication|\bdrug\b|virus|infection|medical|surgeon|"
                r"pandemic|epidemic|vaccine"),
     ("science", r"scientist|physicist|chemist|biologist|astronom|mathematician|species|genus|planet|asteroid|"
-                r"spacecraft|space probe|chemical element|mineral|volcano|earthquake"),
+                r"spacecraft|space probe|chemical element|mineral|volcano\b|geolog"),
     ("life", r"\bchef|food|dish\b|cuisine|drink|beverage|restaurant|fashion|\bcar\b|automobile|vehicle|airline|"
              r"airport|hotel|holiday|festival|\bdog\b|\bcat\b|\bbrand\b|retail"),
-    ("politics", r"far-right|far-left|nationalist|militant|extremist|insurgen|separatist"),
+    ("politics", r"far-right|far-left|nationalist|militant|extremist|insurgen|separatist|armed conflict|"
+                 r"\bconflict\b|invasion|ceasefire|killer|serial|gangster|cartel|fraud"),
     ("civilization", r"historian|philosopher|relig|saint|church|bishop|\bpope|activist|human rights|indigenous|"
                      r"language|empire|dynasty|ancient|civiliz|oldest|education|universit|climate|environmental"),
     ("politics", r"president|prime minister|politician|minister|senator|congress|parliament|member of the|governor|"
@@ -88,6 +98,9 @@ DESC_RULES = [
 DESC_RULES = [(d, re.compile(rx, re.I)) for d, rx in DESC_RULES]
 
 
+ADULT_TITLES = {"XXX", "XNXX", "XHamster", "XVideos", "Pornhub", "Beeg", "OnlyFans", "Chaturbate", "Stripchat", "SpankBang", "YouPorn", "RedTube"}
+
+
 def domain_from_desc(desc):
     if not desc:
         return None
@@ -97,9 +110,15 @@ def domain_from_desc(desc):
     return None
 
 
-def classify(topics, desc=None):
-    """-> (domain, how): how is 'model', 'description' or 'model (broad)'."""
+def classify(topics, desc=None, article=None):
+    """-> (domain, how): how is 'model', 'description', 'model (broad)' or 'list'."""
+    if article and article.split("_(")[0] in ADULT_TITLES:
+        return "adult", "list"
     by_desc = domain_from_desc(desc)
+    # exclusions and disasters are named plainly in descriptions, and the topic model has no
+    # topic for them, so the description decides first
+    if by_desc in EXCLUDED or by_desc == "disaster":
+        return by_desc, "description"
     # for people, the description names their occupation, which says more than the topics
     # their article links to (an actress who campaigns on social issues is still an actress)
     is_person = any(t in ("Culture.Biography.Biography*", "Culture.Biography.Women") and s >= 0.4 for t, s in topics)
