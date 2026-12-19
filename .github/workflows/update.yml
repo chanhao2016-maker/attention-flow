@@ -8,6 +8,9 @@
 name: update
 
 on:
+  push:            # also run when the code changes (not for the bot's data commits)
+    branches: [main]
+    paths: ["pipeline/**", "site/**", ".github/workflows/**", "requirements.txt"]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -50,6 +53,11 @@ jobs:
       - name: Google trending searches (hourly snapshot)
         run: python pipeline/fetch_trends.py
 
+      - name: YouTube trending charts
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python pipeline/fetch_youtube.py
+
       - name: Wikipedia top 1000 (last 7 days)
         run: python pipeline/fetch_top.py
 
@@ -58,6 +66,9 @@ jobs:
 
       - name: Story article pageviews (most recently active first)
         run: python pipeline/fetch_story_views.py --max-minutes 5
+
+      - name: Domains for new top articles (topic model + description)
+        run: python pipeline/fetch_topics.py --max-minutes 4
 
       - name: Commit recent data
         run: |
@@ -84,6 +95,7 @@ jobs:
           python pipeline/fetch_top.py --since 2015-07-01 --newest-first --max-minutes "$MINUTES"
           python pipeline/fetch_events.py --since 2015-07-01 --max-minutes "$MINUTES"
           python pipeline/fetch_story_views.py --max-minutes "$MINUTES"
+          python pipeline/fetch_topics.py --max-minutes "$MINUTES"
 
       - name: Commit backfill data
         run: |

@@ -25,6 +25,7 @@ import duckdb
 import pyarrow as pa
 
 from parse_events import parse_all
+from domains import DOMAINS, LABELS, YOUTUBE_DOMAIN, classify
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
@@ -128,6 +129,66 @@ def load(con):
         FROM (SELECT DISTINCT * FROM t_ts) s
         ASOF LEFT JOIN (SELECT * REPLACE (fetched_at::TIMESTAMPTZ AS fetched_at) FROM t_td) d
           ON d.geo = s.geo AND d.query = s.query AND d.fetched_at <= s.fetched_at::TIMESTAMPTZ""")
+
+
+def load_domains(con):
+    # Wikipedia articles -> domain (latest classification of each article wins)
+    ad = {}
+    for f in sorted((RAW / "topics").glob("*.jsonl.gz")):
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                r = json.loads(line)
+                d, how = classify(r["t"], r.get("d"))
+                ad[r["a"]] = (d, how, r.get("d"))
+    con.register("t_ad", pa.table({"article": list(ad), "domain": [v[0] for v in ad.values()],
+                                   "how": [v[1] for v in ad.values()], "description": [v[2] for v in ad.values()]},
+                                  schema=pa.schema([(k, pa.string()) for k in ["article", "domain", "how", "description"]])))
+    con.execute("CREATE OR REPLACE TABLE article_domain AS SELECT * FROM t_ad")
+
+    # YouTube trending charts
+    charts, videos = [], {}
+    for f in sorted((RAW / "youtube").glob("*/*.jsonl.gz")):
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                r = json.loads(line)
+                if r["kind"] == "video":
+                    videos[r["id"]] = (r["title"], r["channel"], r["category"], r["published"])
+                else:
+                    charts += [(r["t"], r["region"], *v) for v in r["v"]]
+    ccols = ["t", "region", "video", "rank", "views", "likes", "comments"]
+    con.register("t_yc", pa.table({k: [c[i] for c in charts] for i, k in enumerate(ccols)},
+                                  schema=pa.schema([("t", pa.string()), ("region", pa.string()), ("video", pa.string()),
+                                                    ("rank", pa.int32()), ("views", pa.int64()), ("likes", pa.int64()), ("comments", pa.int64())])))
+    con.execute("CREATE OR REPLACE TABLE yt_chart AS SELECT * REPLACE (t::TIMESTAMPTZ AS t) FROM t_yc")
+    con.register("t_yv", pa.table({"video": list(videos), "title": [v[0] for v in videos.values()],
+                                   "channel": [v[1] for v in videos.values()], "category": [v[2] for v in videos.values()],
+                                   "domain": [YOUTUBE_DOMAIN.get(v[2] or "", "other") for v in videos.values()]},
+                                  schema=pa.schema([(k, pa.string()) for k in ["video", "title", "channel", "category", "domain"]])))
+    con.execute("CREATE OR REPLACE TABLE yt_video AS SELECT * FROM t_yv")
+
+
+DOMAIN_SQL = """
+-- Wikipedia: every top-1000 view, with its article's domain (NULL until the article is classified)
+CREATE OR REPLACE TABLE top_domain AS
+SELECT t.date, t.article, t.views, t.rank, ad.domain, ad.how, ad.description
+FROM top_daily t LEFT JOIN article_domain ad USING (article);
+
+-- weekly share of attention per domain, among classified views, plus how much is classified
+CREATE OR REPLACE TABLE domain_weekly AS
+WITH w AS (
+  SELECT date_trunc('week', date)::DATE AS week, domain, sum(views) AS views FROM top_domain GROUP BY ALL
+), tot AS (
+  SELECT week, sum(views) AS all_views, sum(views) FILTER (WHERE domain IS NOT NULL) AS classified FROM w GROUP BY week
+)
+SELECT w.week, w.domain, w.views, w.views / tot.classified AS share, tot.classified / tot.all_views AS coverage
+FROM w JOIN tot USING (week) WHERE w.domain IS NOT NULL;
+
+-- YouTube: share of trending-chart places per domain, per day (all regions and snapshots together)
+CREATE OR REPLACE TABLE yt_domain_daily AS
+WITH c AS (SELECT c.t::DATE AS date, coalesce(v.domain, 'other') AS domain FROM yt_chart c LEFT JOIN yt_video v USING (video)),
+     g AS (SELECT date, domain, count(*) AS places FROM c GROUP BY date, domain)
+SELECT date, domain, places, places / sum(places) OVER (PARTITION BY date) AS share FROM g;
+"""
 
 
 TRANSFORM = """
@@ -290,12 +351,16 @@ def export(con):
             detail.setdefault(r["story"], {"events": [], "views": []})["views"] = r["v"]
         dump("story_detail.json", detail)
 
+    export_domains(con, latest)
+
     health = q(con, """
         SELECT 'wikipedia_top' AS source, min(date)::VARCHAR AS first, max(date)::VARCHAR AS last, count(DISTINCT date) AS units, 'days' AS unit FROM raw_top
         UNION ALL SELECT 'current_events', min(date)::VARCHAR, max(date)::VARCHAR, count(DISTINCT date), 'days' FROM events
         UNION ALL SELECT 'story_views', NULL, max(date)::VARCHAR, count(DISTINCT article), 'articles' FROM story_views
         UNION ALL SELECT 'stories_scored', NULL, NULL, (SELECT count(*) FROM stories), 'stories'
         UNION ALL SELECT 'stories_waiting', NULL, NULL, (SELECT count(*) FROM story_reality) - (SELECT count(*) FROM stories), 'stories'
+        UNION ALL SELECT 'articles_classified', NULL, NULL, (SELECT count(*) FROM article_domain), 'articles'
+        UNION ALL SELECT 'youtube_snapshots', min(t)::VARCHAR, max(t)::VARCHAR, count(DISTINCT t), 'snapshots' FROM yt_chart
         UNION ALL SELECT 'bot_filter_days', min(date)::VARCHAR, max(date)::VARCHAR, count(DISTINCT date), 'days' FROM raw_mobile
         UNION ALL SELECT 'google_trends', min(fetched_at)::VARCHAR, max(fetched_at)::VARCHAR, count(DISTINCT fetched_at), 'snapshots' FROM trends""")
     expected = (date.today() - timedelta(days=1) - date(2015, 7, 1)).days + 1
@@ -303,11 +368,50 @@ def export(con):
     return latest
 
 
+def export_domains(con, latest):
+    since = f"DATE '{latest}' - 6"
+    week = q(con, f"""
+        WITH x AS (SELECT domain, sum(views) AS views FROM top_domain WHERE date > {since} AND domain IS NOT NULL GROUP BY domain)
+        SELECT domain, views, views / sum(views) OVER () AS share FROM x ORDER BY views DESC""")
+    cov = con.execute(f"SELECT sum(views) FILTER (WHERE domain IS NOT NULL) / sum(views) FROM top_domain WHERE date > {since}").fetchone()[0]
+    top = q(con, f"""
+        SELECT * FROM (
+          SELECT domain, article, sum(views) AS views, any_value(description) AS description, any_value(how) AS how,
+                 row_number() OVER (PARTITION BY domain ORDER BY sum(views) DESC) AS rk
+          FROM top_domain WHERE date > {since} AND domain IS NOT NULL GROUP BY domain, article
+        ) WHERE rk <= 6 ORDER BY domain, rk""")
+    yt_latest = con.execute("SELECT max(t) FROM yt_chart").fetchone()[0]
+    yt = {"latest": yt_latest, "share": [], "top": [], "daily": []}
+    if yt_latest:
+        yt["share"] = q(con, """
+            WITH g AS (SELECT coalesce(v.domain, 'other') AS domain, count(*) AS places
+                       FROM yt_chart c LEFT JOIN yt_video v USING (video) WHERE c.t = (SELECT max(t) FROM yt_chart) GROUP BY 1)
+            SELECT domain, places, places / sum(places) OVER () AS share FROM g ORDER BY places DESC""")
+        yt["top"] = q(con, """
+            SELECT * FROM (
+              SELECT coalesce(v.domain, 'other') AS domain, c.video, any_value(v.title) AS title, any_value(v.channel) AS channel,
+                     max(c.views) AS views, count(DISTINCT c.region) AS regions,
+                     row_number() OVER (PARTITION BY coalesce(v.domain, 'other') ORDER BY count(DISTINCT c.region) DESC, max(c.views) DESC) AS rk
+              FROM yt_chart c LEFT JOIN yt_video v USING (video) WHERE c.t = (SELECT max(t) FROM yt_chart)
+              GROUP BY 1, 2
+            ) WHERE rk <= 3 ORDER BY domain, rk""")
+        yt["daily"] = q(con, "SELECT date, domain, round(share, 4) AS share FROM yt_domain_daily ORDER BY date, domain")
+    dump("domains.json", {
+        "order": DOMAINS, "labels": LABELS, "date": latest,
+        "week": week, "coverage_week": cov,
+        "weekly": q(con, "SELECT week, domain, round(share, 4) AS share, round(coverage, 3) AS coverage FROM domain_weekly ORDER BY week, domain"),
+        "top": top, "youtube": yt,
+        "method": q(con, "SELECT how, count(*) AS n FROM article_domain GROUP BY how ORDER BY n DESC"),
+    })
+
+
 def main():
     con = duckdb.connect(str(DB))
     con.execute("SET TimeZone = 'UTC'")
     load(con)
+    load_domains(con)
     con.execute(TRANSFORM)
+    con.execute(DOMAIN_SQL)
     latest = export(con)
     for name, sql in [("top days", "SELECT count(DISTINCT date) FROM raw_top"),
                       ("event days", "SELECT count(DISTINCT date) FROM events"),

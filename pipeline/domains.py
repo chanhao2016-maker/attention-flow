@@ -1,0 +1,151 @@
+"""The nine domains of attention, and how each source's own labels map onto them.
+
+Wikipedia: Wikimedia's article topic model gives every article a few of ~64 topics with a
+score (e.g. Culture.Sports 0.96). An article's domain is the domain whose mapped topics have
+the highest summed score (so "film + comics + literature" beats a single stray topic).
+Broad "catch-all" topics (ending in *) only count when nothing specific matched.
+
+YouTube: every video has one category chosen by its uploader.
+"""
+
+DOMAINS = ["tech", "finance", "entertainment", "life", "sports", "politics", "science", "health", "civilization"]
+LABELS = {
+    "tech": "科技", "finance": "金融", "entertainment": "娱乐", "life": "生活", "sports": "体育",
+    "politics": "政治", "science": "科学", "health": "健康", "civilization": "文明",
+    "people": "人物", "places": "地方", "other": "其他",
+}
+
+# Wikimedia article topics -> domain  (https://www.mediawiki.org/wiki/ORES/Articletopic)
+TOPIC_DOMAIN = {
+    # tech
+    "STEM.Computing": "tech", "STEM.Technology": "tech", "STEM.Engineering": "tech",
+    "Culture.Media.Software": "tech",
+    # finance
+    "History_and_Society.Business_and_economics": "finance",
+    # entertainment
+    "Culture.Media.Films": "entertainment", "Culture.Media.Television": "entertainment",
+    "Culture.Media.Music": "entertainment", "Culture.Media.Video_games": "entertainment",
+    "Culture.Media.Entertainment": "entertainment", "Culture.Media.Radio": "entertainment",
+    "Culture.Media.Books": "entertainment", "Culture.Literature": "entertainment",
+    "Culture.Performing_arts": "entertainment", "Culture.Visual_arts.Comics_and_Anime": "entertainment",
+    "Culture.Internet_culture": "entertainment",  # memes, influencers, streaming culture
+    # life: what a person meets in daily life
+    "Culture.Food_and_drink": "life", "Culture.Visual_arts.Fashion": "life",
+    "History_and_Society.Transportation": "life", "Culture.Visual_arts.Architecture": "life",
+    # sports
+    "Culture.Sports": "sports",
+    # politics: governments, elections, conflict, law
+    "History_and_Society.Politics_and_government": "politics", "History_and_Society.Military_and_warfare": "politics",
+    # science
+    "STEM.Biology": "science", "STEM.Chemistry": "science", "STEM.Physics": "science",
+    "STEM.Mathematics": "science", "STEM.Space": "science", "STEM.Libraries_&_Information": "science",
+    "STEM.Earth_and_environment": "science",  # geology, climate science, ecology
+    # health
+    "STEM.Medicine_&_Health": "health",
+    # civilization: humanity's long-run progress or decline
+    "History_and_Society.History": "civilization", "History_and_Society.Society": "civilization",
+    "History_and_Society.Education": "civilization", "Culture.Philosophy_and_religion": "civilization",
+    "Culture.Linguistics": "civilization",
+}
+# catch-all topics: used only when no specific topic above matched
+FALLBACK = {
+    "Culture.Media.Media*": "entertainment", "Culture.Visual_arts.Visual_arts*": "entertainment",
+    "STEM.STEM*": "science", "Culture.Biography.Biography*": "people", "Culture.Biography.Women": "people",
+}
+
+
+import re
+
+# Second opinion from the article's one-line Wikipedia description ("Prime Minister of Israel",
+# "2012 mass shooting in Connecticut"). The topic model is weak on people and on crime, so the
+# description decides when the model only says "a biography" or "a place". Checked in this order.
+DESC_RULES = [
+    ("sports", r"footballer|football|soccer|basketball|baseball|cricket|boxer|boxing|wrestl|martial art|ufc|athlete|"
+               r"tennis|golfer|racing|swimmer|olympi|sprinter|cyclist|coach|quarterback|\bplayer\b|sports?\b|"
+               r"\bcup\b|championship|\bleague\b|tournament|grand prix|darts|snooker|chess"),
+    ("entertainment", r"\bactor|actress|singer|rapper|musician|\bband\b|songwriter|composer|\bfilm|television|"
+                      r"\btv\b|presenter|comedian|\bmodel\b|youtuber|streamer|influencer|video game|\balbum|pageant|"
+                      r"\bsong\b|novel|\bdirector|anime|manga|reality show|pornographic|media personality|celebrity"),
+    ("tech", r"software|computer|\bai\b|artificial intelligence|technology|internet|website|programm|smartphone|"
+             r"semiconductor|cryptograph|robot"),
+    ("finance", r"business|executive|investor|entrepreneur|billionaire|company|corporation|currency|\bbank|"
+                r"economist|financ|stock|conglomerate|retailer"),
+    ("health", r"physician|disease|disorder|syndrome|medication|\bdrug\b|virus|infection|medical|surgeon|"
+               r"pandemic|epidemic|vaccine"),
+    ("science", r"scientist|physicist|chemist|biologist|astronom|mathematician|species|genus|planet|asteroid|"
+                r"spacecraft|space probe|chemical element|mineral|volcano|earthquake"),
+    ("life", r"\bchef|food|dish\b|cuisine|drink|beverage|restaurant|fashion|\bcar\b|automobile|vehicle|airline|"
+             r"airport|hotel|holiday|festival|\bdog\b|\bcat\b|\bbrand\b|retail"),
+    ("politics", r"far-right|far-left|nationalist|militant|extremist|insurgen|separatist"),
+    ("civilization", r"historian|philosopher|relig|saint|church|bishop|\bpope|activist|human rights|indigenous|"
+                     r"language|empire|dynasty|ancient|civiliz|oldest|education|universit|climate|environmental"),
+    ("politics", r"president|prime minister|politician|minister|senator|congress|parliament|member of the|governor|"
+                 r"mayor|election|referendum|political|diplomat|monarch|\bking\b|\bqueen\b|prince|military|"
+                 r"\bgeneral\b|\barmy\b|\bwar\b|battle|soldier|lawyer|prosecutor|attorney|judge|\bcourt|trial|murder|killing|"
+                 r"shooting|bombing|attack|massacre|terror|crime|criminal|kidnap|assassinat|riot|protest|"
+                 r"spy|police|prison|convicted|government|policy|sanction"),
+]
+DESC_RULES = [(d, re.compile(rx, re.I)) for d, rx in DESC_RULES]
+
+
+def domain_from_desc(desc):
+    if not desc:
+        return None
+    for d, rx in DESC_RULES:
+        if rx.search(desc):
+            return d
+    return None
+
+
+def classify(topics, desc=None):
+    """-> (domain, how): how is 'model', 'description' or 'model (broad)'."""
+    by_desc = domain_from_desc(desc)
+    # for people, the description names their occupation, which says more than the topics
+    # their article links to (an actress who campaigns on social issues is still an actress)
+    is_person = any(t in ("Culture.Biography.Biography*", "Culture.Biography.Women") and s >= 0.4 for t, s in topics)
+    if is_person and by_desc:
+        return by_desc, "description"
+    d = domain_of(topics)
+    if d in TOPIC_DOMAIN.values() and _specific(topics):
+        return d, "model"
+    if by_desc:
+        return by_desc, "description"
+    return d, "model (broad)"
+
+
+def _specific(topics, threshold=0.3):
+    return any(t in TOPIC_DOMAIN and s >= threshold for t, s in topics)
+
+
+def domain_of(topics, threshold=0.3):
+    """topics: [[name, score], ...] -> domain id."""
+    for table in (TOPIC_DOMAIN, FALLBACK):
+        total = {}
+        for t, s in topics:
+            if t in table and s >= threshold:
+                total[table[t]] = total.get(table[t], 0) + s
+        if total:
+            return max(total, key=total.get)
+    if any(t.startswith("Geography.") for t, _ in topics):
+        return "places"
+    return "other"
+
+
+# YouTube video categories -> domain
+YOUTUBE_DOMAIN = {
+    "1": "entertainment",   # Film & Animation
+    "2": "life",            # Autos & Vehicles
+    "10": "entertainment",  # Music
+    "15": "life",           # Pets & Animals
+    "17": "sports",         # Sports
+    "19": "life",           # Travel & Events
+    "20": "entertainment",  # Gaming
+    "22": "other",          # People & Blogs (vlogs: too mixed to place)
+    "23": "entertainment",  # Comedy
+    "24": "entertainment",  # Entertainment
+    "25": "politics",       # News & Politics
+    "26": "life",           # Howto & Style
+    "27": "science",        # Education
+    "28": "tech",           # Science & Technology
+    "29": "civilization",   # Nonprofits & Activism
+}

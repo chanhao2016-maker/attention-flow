@@ -34,6 +34,9 @@ Google Trends ──▶ fetch_trends.py       14 国热搜快照                
 | `pipeline/parse_events.py` | 把 HTML 拆成事件：类别、主题、故事、句子、链接、新闻来源数、死伤人数 |
 | `pipeline/fetch_story_views.py` | 每个故事条目自己的每日浏览量（热榜看不到的小故事也包括） |
 | `pipeline/fetch_trends.py` | Google 热搜 RSS 快照，只在有变化时存完整内容 |
+| `pipeline/fetch_youtube.py` | YouTube 热门榜快照（需要 API key） |
+| `pipeline/fetch_topics.py` | 给每个热门条目加上主题和简短描述，用来分领域 |
+| `pipeline/domains.py` | 九个领域的定义和对照规则 |
 | `pipeline/build.py` | 全部的定义和转换逻辑，输出网站数据 |
 | `site/` | 静态网站 |
 | `.github/workflows/update.yml` | 排程：抓取 → commit → build → 部署 |
@@ -67,6 +70,33 @@ Google Trends ──▶ fetch_trends.py       14 国热搜快照                
   - `never_seen` 从没被看见：每日浏览量从没超过 5,000
   - `faded_early` 热度早退：注意力在第一周达到高峰，现在不到高峰的 10%，但过去 14 天还有新事件
   - `late` 迟到的关注：高峰出现在第一个事件的 14 天之后
+
+---
+
+## 九个领域
+
+| 领域 | 包含 |
+|---|---|
+| 科技 | 软件、互联网、AI、硬件、科技公司 |
+| 金融 | 股市、加密货币、公司、经济、货币 |
+| 娱乐 | 电影、剧集、音乐、游戏、名人、网络文化 |
+| 生活 | 个人日常：饮食、旅游、时尚、交通、消费 |
+| 体育 | 比赛、球队、运动员 |
+| 政治 | 选举、政府、外交、战争与冲突、犯罪与法律 |
+| 科学 | 物理、生物、太空、地球科学、基础研究 |
+| 健康 | 疾病、医疗、药物、公共卫生 |
+| 文明 | 人类长期的进步或退步：历史、社会、教育、宗教与哲学、人权、长寿 |
+
+另有三个「分不进领域」的类别：人物（只知道是传记）、地方（国家和城市本身）、其他。
+
+**怎么分**（`pipeline/domains.py`）：
+1. Wikimedia 的主题模型给每个条目约 64 个主题中的几个，附信心分数；同一领域的主题分数加总，取最高的领域。
+2. 人物条目，以及模型只认出「传记」或「地方」的条目，改用条目的一行简短描述判断（例如「Prime Minister of Israel」→ 政治、「British boxer」→ 体育）。
+3. YouTube 用上传者为视频选的类别。
+
+网站「领域」页的每个条目都标明是用哪种方法分的。
+
+**YouTube**：`pipeline/fetch_youtube.py` 读取 10 个大地区的热门榜，合并成全球的领域比例（网站不显示国家）。需要在 repo 的 Actions secrets 设定 `YOUTUBE_API_KEY`。YouTube 不提供历史，历史从开始收集那天累积。
 
 ---
 

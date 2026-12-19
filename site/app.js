@@ -18,7 +18,7 @@ const json = (p) => fetch('data/' + p).then((r) => { if (!r.ok) throw new Error(
 const PAT = {never_seen: '从没被看见', faded_early: '热度早退', late: '迟到的关注'};
 const GEO = {US: '美国', GB: '英国', IN: '印度', CA: '加拿大', AU: '澳洲', NG: '尼日利亚', ZA: '南非', PH: '菲律宾', SG: '新加坡', MY: '马来西亚', DE: '德国', FR: '法国', BR: '巴西', JP: '日本'};
 
-const state = {now: null, stories: null, detail: null, weekly: null, health: null, manifest: null, story: null};
+const state = {domains: null, now: null, stories: null, detail: null, weekly: null, health: null, manifest: null, story: null};
 
 // ---------- tiny chart helpers ----------
 function spark(values, w = 92, h = 26) {
@@ -108,6 +108,62 @@ function renderShare() {
   const med = d3.median(pts, (p) => p.v);
   svg.append('line').attr('x1', M.l).attr('x2', W - M.r).attr('y1', y(med)).attr('y2', y(med)).attr('stroke', 'var(--ink)').attr('stroke-dasharray', '4 4');
   svg.append('text').attr('x', W - M.r).attr('y', y(med) - 6).attr('text-anchor', 'end').style('fill', 'var(--ink)').text('中位数 ' + d3.format('.1%')(med));
+}
+
+// ---------- DOMAINS ----------
+const DCOL = {tech: '#2563eb', finance: '#059669', entertainment: '#ff5a36', life: '#eab308', sports: '#0891b2',
+  politics: '#be123c', science: '#7c3aed', health: '#ec4899', civilization: '#92400e', people: '#9aa0ae', places: '#b9bdc8', other: '#d4d6dc'};
+const HOW = {model: '主题模型', description: '简短描述', 'model (broad)': '主题模型（粗略）'};
+const pct = (x) => x == null ? '—' : (x * 100 >= 10 ? Math.round(x * 100) : (x * 100).toFixed(1)) + '%';
+function renderDomains() {
+  const D = state.domains;
+  if (!D) return;
+  const order = [...D.order, 'people', 'places', 'other'];
+  const wk = Object.fromEntries(D.week.map((r) => [r.domain, r.share]));
+  const yt = Object.fromEntries((D.youtube.share || []).map((r) => [r.domain, r.share]));
+  const hasYT = (D.youtube.share || []).length > 0;
+  $('#dom-note').textContent = `${D.date} 为止 · 已分类 ${pct(D.coverage_week)} 的浏览量`;
+  const max = Math.max(...Object.values(wk), ...Object.values(yt), .01);
+  $('#dom-cmp').replaceChildren(...order.filter((d) => wk[d] || yt[d]).sort((a, b) => (wk[b] || 0) - (wk[a] || 0)).map((d) => el('div', {class: 'cmp-row'},
+    el('div', {}, D.labels[d]),
+    el('div', {class: 'bars'},
+      el('div', {style: `display:flex;align-items:center;gap:8px`}, el('div', {class: 'b', style: `width:${(wk[d] || 0) / max * 85}%;background:${DCOL[d]}`}), el('span', {class: 'v'}, pct(wk[d]))),
+      hasYT ? el('div', {style: `display:flex;align-items:center;gap:8px`}, el('div', {class: 'b', style: `width:${(yt[d] || 0) / max * 85}%;background:repeating-linear-gradient(45deg,${DCOL[d]} 0 3px,transparent 3px 6px);border:1px solid ${DCOL[d]}`}), el('span', {class: 'v'}, pct(yt[d]))) : null))));
+  if (!hasYT) $('#dom-cmp').append(el('p', {class: 'muted small'}, 'YouTube 数据从下一次自动运行开始收集。'));
+
+  $('#dom-legend').replaceChildren(...order.map((d) => el('span', {}, el('i', {style: `background:${DCOL[d]}`}), D.labels[d])));
+  const weeks = [...new Set(D.weekly.map((r) => r.week))].sort();
+  const cov = Object.fromEntries(D.weekly.map((r) => [r.week, r.coverage]));
+  const good = weeks.filter((w) => cov[w] >= .3);   // weeks with too little classified are not drawn
+  const box = $('#dom-area');
+  box.replaceChildren();
+  if (good.length < 2) {
+    box.append(el('p', {class: 'muted'}, `分类还在进行中：目前只有 ${good.length} 周的数据有 30% 以上的浏览量完成分类。分类会随每次自动运行往回补，补到的周数够了才会画出趋势。`));
+  } else {
+    const rows = good.map((w) => Object.fromEntries([['week', new Date(w)], ...order.map((d) => [d, (D.weekly.find((r) => r.week === w && r.domain === d) || {}).share || 0])]));
+    const stack = d3.stack().keys(order)(rows);
+    const W = box.clientWidth || 600, H = 300, M = {t: 8, r: 8, b: 26, l: 36};
+    const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.week)).range([M.l, W - M.r]);
+    const y = d3.scaleLinear().domain([0, 1]).range([H - M.b, M.t]);
+    const svg = d3.select(box).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img').attr('aria-label', '各领域每周的注意力比例');
+    svg.append('g').selectAll('path').data(stack).join('path').attr('fill', (s) => DCOL[s.key])
+      .attr('d', d3.area().x((p) => x(p.data.week)).y0((p) => y(p[0])).y1((p) => y(p[1])));
+    svg.append('g').selectAll('text').data([0, .5, 1]).join('text').attr('x', M.l - 6).attr('y', (v) => y(v) + 4).attr('text-anchor', 'end').text(d3.format('.0%'));
+    svg.append('g').attr('transform', `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 110))).tickSizeOuter(0))
+      .call((g) => g.select('.domain').attr('stroke', 'var(--line)'));
+  }
+  $('#dom-cov').textContent = `只画出至少 30% 浏览量已分类的周。目前分类了 ${nf.format((D.method || []).reduce((a, m) => a + m.n, 0))} 个条目。`;
+
+  const ytTop = d3.group(D.youtube.top || [], (r) => r.domain);
+  const top = d3.group(D.top, (r) => r.domain);
+  $('#dom-cards').replaceChildren(...order.filter((d) => top.has(d) || ytTop.has(d)).map((d) => el('div', {class: 'dcard', style: `--c:${DCOL[d]}`},
+    el('h3', {}, D.labels[d], el('span', {}, '维基 ' + pct(wk[d]) + (hasYT ? ' · YouTube ' + pct(yt[d]) : ''))),
+    el('ol', {}, (top.get(d) || []).slice(0, 5).map((r) => el('li', {},
+      el('a', {href: wiki(r.article), target: '_blank', rel: 'noopener'}, title(r.article)), ' ', el('span', {class: 'muted small num'}, short(r.views)),
+      el('span', {class: 'd'}, (r.description || '') + ' · ' + (HOW[r.how] || r.how))))),
+    ytTop.has(d) ? el('div', {class: 'yt'}, el('b', {}, 'YouTube 热门'), ...ytTop.get(d).map((v) => el('div', {},
+      el('a', {href: 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.video), target: '_blank', rel: 'noopener'}, v.title || v.video),
+      el('span', {class: 'muted small'}, ` · ${v.channel || ''} · ${v.regions} 个地区榜上`)))) : null)));
 }
 
 // ---------- HISTORY (DuckDB-WASM over Parquet) ----------
@@ -255,14 +311,14 @@ async function openStory(name) {
 // ---------- ABOUT ----------
 function renderHealth() {
   const h = state.health;
-  const lbl = {wikipedia_top: '维基热榜', current_events: '现实事件', story_views: '故事条目浏览量', stories_scored: '已评分的故事', stories_waiting: '等待浏览量数据的故事', bot_filter_days: '机器人过滤', google_trends: 'Google 热搜'};
+  const lbl = {wikipedia_top: '维基热榜', current_events: '现实事件', story_views: '故事条目浏览量', stories_scored: '已评分的故事', articles_classified: '已分领域的条目', youtube_snapshots: 'YouTube 快照', stories_waiting: '等待浏览量数据的故事', bot_filter_days: '机器人过滤', google_trends: 'Google 热搜'};
   $('#health').replaceChildren(...h.sources.map((s) => el('div', {}, el('span', {class: 'muted small'}, lbl[s.source] || s.source),
     el('b', {class: 'num'}, nf.format(s.units)), el('span', {class: 'small'}, ({days: '天', articles: '个条目', snapshots: '次快照', stories: '个故事'})[s.unit] || s.unit),
     el('div', {class: 'muted small'}, [s.first, s.last].filter(Boolean).map((x) => x.slice(0, 10)).join(' → ')))));
 }
 
 // ---------- routing ----------
-const VIEWS = ['now', 'history', 'radar', 'story', 'about'];
+const VIEWS = ['now', 'domains', 'history', 'radar', 'story', 'about'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'now';
   for (const id of VIEWS) $('#' + id).hidden = id !== v;
@@ -270,6 +326,7 @@ function route() {
     if (a.getAttribute('href') === '#' + v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   if (v === 'now' && state.now) renderShare();
+  if (v === 'domains') renderDomains();
   if (v === 'radar' && state.stories) renderRadar();
   if (v === 'history' && state.weekly) renderWeeks();
 }
@@ -280,8 +337,8 @@ $('#day-form').addEventListener('submit', (e) => { e.preventDefault(); if ($('#d
 
 (async () => {
   try {
-    [state.now, state.stories, state.weekly, state.health, state.manifest] = await Promise.all(
-      ['now.json', 'stories.json', 'weekly_top.json', 'health.json', 'manifest.json'].map(json));
+    [state.now, state.stories, state.weekly, state.health, state.manifest, state.domains] = await Promise.all(
+      ['now.json', 'stories.json', 'weekly_top.json', 'health.json', 'manifest.json', 'domains.json'].map(json));
   } catch (e) {
     $('#hot-list').replaceChildren(el('li', {class: 'empty'}, '数据载入失败：' + e.message));
     return;

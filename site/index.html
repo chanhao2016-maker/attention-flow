@@ -40,7 +40,7 @@ button,input,select{font:inherit;color:inherit}
   <div class="wrap">
     <div class="brand">Attention <b>Flow</b> · 注意力流动</div>
     <nav class="tabs" aria-label="页面">
-      <a href="#now">现在</a><a href="#history">历史</a><a href="#radar">被低估雷达</a><a href="#about">定义与数据</a>
+      <a href="#now">现在</a><a href="#domains">领域</a><a href="#history">历史</a><a href="#radar">被低估雷达</a><a href="#about">定义与数据</a>
     </nav>
   </div>
 </header>
@@ -119,6 +119,47 @@ button,input,select{font:inherit;color:inherit}
       <div id="trend-week"></div>
     </div>
   </div>
+</section>
+
+<style>
+.dom-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute);margin:8px 0 12px}
+.dom-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.cmp{display:grid;gap:8px}
+.cmp-row{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:4px 12px;align-items:center;font-size:14px}
+.cmp-row .bars{display:grid;gap:3px}
+.cmp-row .b{height:12px;border-radius:3px;min-width:2px}
+.cmp-row .v{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.cmp-key{display:flex;gap:16px;font-size:13px;color:var(--mute);margin:0 0 10px}
+.cmp-key span::before{content:"";display:inline-block;width:18px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--ink)}
+.cmp-key span.yt::before{background:repeating-linear-gradient(45deg,var(--ink) 0 3px,transparent 3px 6px);border:1px solid var(--ink)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}
+.dcard{border:1px solid var(--line);border-radius:14px;padding:14px 16px;border-top:5px solid var(--c)}
+.dcard h3{font-size:19px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.dcard h3 span{font-size:14px;color:var(--mute);font-family:Inter,sans-serif;font-weight:500}
+.dcard ol{margin:8px 0 0;padding-left:18px;font-size:14px}
+.dcard li{margin:0 0 6px}
+.dcard .d{display:block;font-size:12px;color:var(--mute)}
+.dcard .yt{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:13px}
+.dcard .yt b{font-size:12px;color:var(--mute);display:block;margin-bottom:4px}
+</style>
+<section id="domains" class="view" hidden>
+  <div class="h2row"><h2>注意力分给了哪些领域</h2><span class="muted small" id="dom-note"></span></div>
+  <p class="muted small" style="margin:-4px 0 16px;max-width:75ch">维基热门条目由 Wikimedia 的主题模型自动分类；人物和模型分不出的条目，改用条目的一行简短描述判断（例如「Prime Minister of Israel」→ 政治）。YouTube 用上传者为视频选的类别。会有分错的条目，每个条目旁注明了分类方法。</p>
+  <div class="cols">
+    <div>
+      <div class="h2row"><h2 style="font-size:20px">过去 7 天：查阅 vs 观看</h2></div>
+      <div class="cmp-key"><span>维基浏览量的比例</span><span class="yt">YouTube 热门榜的位置比例</span></div>
+      <div class="cmp" id="dom-cmp"></div>
+    </div>
+    <div>
+      <div class="h2row"><h2 style="font-size:20px">每周的领域比例（维基）</h2></div>
+      <div class="dom-legend" id="dom-legend"></div>
+      <div class="chart" id="dom-area" style="min-height:300px"></div>
+      <p class="muted small" id="dom-cov"></p>
+    </div>
+  </div>
+  <div class="h2row" style="margin-top:30px"><h2 style="font-size:20px">各领域这周最多人看的</h2></div>
+  <div class="cards" id="dom-cards"></div>
 </section>
 
 <style>
