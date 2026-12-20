@@ -362,7 +362,10 @@ async function renderSummary() {
           ch == null || Math.abs(ch) < 0.002 ? '' : el('span', {class: ch > 0 ? 'up' : 'down'}, (ch > 0 ? ' ▲' : ' ▼') + pct(Math.abs(ch))),
           D.events ? ` · 新闻记录 ${nf.format(D.events)} 则` : ''));
     const items = D.items.length ? D.items.map((t) => thingEl(t, p)) : [el('p', {class: 'none', style: 'padding:10px 0;border-top:1px solid var(--line);margin:0'}, '这段期间没有明显升温的事。')];
-    return el('article', {class: 'scard', style: `--c:${DCOL[d] || 'var(--calm)'}`}, head, ...items);
+    const cv = D.channel_videos && D.channel_videos.length
+      ? el('div', {class: 'chv'}, el('div', {class: 'lab v'}, '这个领域的频道在讲什么'), el('ul', {class: 'vids'}, D.channel_videos.map(videoEl)))
+      : null;
+    return el('article', {class: 'scard', style: `--c:${DCOL[d] || 'var(--calm)'}`}, head, ...items, cv);
   });
   box.replaceChildren(...cards);
 }
@@ -387,7 +390,15 @@ function thingEl(t, p) {
     t.followed ? el('details', {},
       el('summary', {}, `后来：之后还有 ${nf.format(t.followed.n)} 则相关记录，最近一则在 ${t.followed.last}`),
       el('ul', {}, t.followed.latest.map((x) => el('li', {}, x)))) : null,
+    t.videos && t.videos.length ? [el('div', {class: 'lab v'}, `相关视频${t.n_videos > t.videos.length ? `（共 ${t.n_videos} 支）` : ''}`),
+      el('ul', {class: 'vids'}, t.videos.map(videoEl))] : null,
     rel.length ? el('div', {class: 'rel'}, '一起升温的条目：' + rel.join('、')) : null);
+}
+function videoEl(v) {
+  return el('li', {},
+    el('a', {href: 'https://www.youtube.com/watch?v=' + v.id, target: '_blank', rel: 'noopener'}, v.title),
+    el('div', {class: 'vm'}, `${v.channel} · ${md(v.date)}` + (v.views != null ? ` · ${short(v.views)} 次观看` : '')),
+    v.chapters && v.chapters.length ? el('div', {class: 'vc'}, v.chapters.slice(0, 6).map((c) => c[1]).join(' · ')) : null);
 }
 for (const b of document.querySelectorAll('.seg button')) b.addEventListener('click', () => { ss.kind = b.dataset.k; ss.id = null; fillPeriods(); renderSummary(); });
 $('#s-period').addEventListener('change', (e) => { ss.id = e.target.value; renderSummary(); });

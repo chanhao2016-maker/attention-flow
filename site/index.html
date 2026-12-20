@@ -127,6 +127,13 @@ button,input,select{font:inherit;color:inherit}
 .thing .none{font-size:14px;color:var(--mute);font-style:italic}
 .thing .rel{font-size:12px;color:var(--mute);margin-top:6px}
 .thing details summary{cursor:pointer;font-size:13px;color:var(--mute)}
+.lab.v{color:#b91c1c}
+.vids{list-style:none;padding:0 !important;margin:2px 0 0;font-size:14px}
+.vids li{margin:0 0 8px}
+.vids a{text-decoration:none;font-weight:500}.vids a:hover{text-decoration:underline}
+.vids .vm{font-size:12px;color:var(--mute)}
+.vids .vc{font-size:12px;color:var(--mute);margin-top:1px}
+.chv{border-top:1px solid var(--line);padding:12px 0 6px}
 </style>
 <section id="summary" class="view">
   <div class="h2row"><h2 id="s-title">总结</h2><span class="muted small" id="s-sub"></span></div>
@@ -310,6 +317,7 @@ code{background:var(--panel);padding:1px 5px;border-radius:5px;font-size:.92em;o
     <li><b>维基百科每日前 1,000 名</b>（英文版，Wikimedia Pageviews API）：真实的浏览次数，从 2015 年 7 月开始。</li>
     <li><b>Google 热搜</b>（14 个国家的 RSS）：每次运行一次快照。Google 只给大概量级，而且没有历史，所以历史从这个网站开始运行那天累积。</li>
     <li><b>YouTube 热门榜</b>（10 个地区，YouTube Data API）：总榜每次运行抓一次，各类别的榜每天一次。同样没有历史。</li>
+    <li><b>指定的 YouTube 频道</b>（<code>config/channels.json</code>，中英文新闻与解说频道）：读每支新视频的标题、简介和章节，从 2024 年起。不读字幕，因为 YouTube 只让频道主下载字幕。总结里，视频标题或章节提到某件事的英文或中文名称，就列在那件事下面；每个领域另列它自己频道观看最多的视频。</li>
   </ul>
   <h3>现实从哪里来</h3>
   <p>维基百科的 <b>Current events</b> 页面：编辑每天依据新闻来源整理全球发生的事，每条事件都归在一个类别和一个「故事」底下，例如「俄乌战争 › 基辅空袭」。程序从句子里抽出报道的死亡和受伤人数。</p>

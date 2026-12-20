@@ -10,7 +10,7 @@ name: update
 on:
   push:            # also run when the code changes (not for the bot's data commits)
     branches: [main]
-    paths: ["pipeline/**", "site/**", ".github/workflows/**", "requirements.txt"]
+    paths: ["pipeline/**", "site/**", "config/**", ".github/workflows/**", "requirements.txt"]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -58,6 +58,12 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python pipeline/fetch_youtube.py
 
+      - name: Videos from the chosen channels (config/channels.json)
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python pipeline/fetch_channels.py --since 2024-01-01 --max-pages 80
+        continue-on-error: true
+
       - name: Wikipedia top 1000 (last 7 days)
         run: python pipeline/fetch_top.py
 
@@ -69,6 +75,10 @@ jobs:
 
       - name: Domains for new top articles (topic model + description)
         run: python pipeline/fetch_topics.py --max-minutes 4
+
+      - name: Chinese names for summary articles (Wikidata), to match Chinese videos
+        run: python pipeline/fetch_names.py --max-minutes 2
+        continue-on-error: true
 
       - name: Commit recent data
         run: |
@@ -96,6 +106,7 @@ jobs:
           python pipeline/fetch_events.py --since 2015-07-01 --max-minutes "$MINUTES"
           python pipeline/fetch_story_views.py --max-minutes "$MINUTES"
           python pipeline/fetch_topics.py --max-minutes "$MINUTES"
+          python pipeline/fetch_names.py --max-minutes "$MINUTES"
 
       - name: Commit backfill data
         run: |

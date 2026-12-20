@@ -1,0 +1,37 @@
+{
+  "_how": "YouTube channels whose videos explain what happened. 'domain' is used only for videos that cannot be matched to a summary item by name; 'mixed' channels cover many domains and only show up through matches. Add a channel with its id (UC...), name and domain; the id is in the channel page's source as \"externalId\". Domains: tech finance entertainment life sports politics science health civilization disaster mixed.",
+  "channels": [
+    {"id": "UCqYPfNsQ-0GQC8VOekO8W-w", "name": "未有涯", "lang": "zh", "domain": "mixed", "picked_by": "user"},
+    {"id": "UC1Xm-VhWUqZcPCCN5R2MniA", "name": "言究院", "lang": "zh", "domain": "mixed", "picked_by": "user"},
+    {"id": "UCzQUP1qoWDoEbmsQxvdjxgQ", "name": "PowerfulJRE", "lang": "en", "domain": "mixed", "picked_by": "user"},
+    {"id": "UCXl4i9dYBrFOabk0xGmbkRA", "name": "Dwarkesh Patel", "lang": "en", "domain": "mixed", "picked_by": "user"},
+    {"id": "UCiWXd0nmBjlKROwzMyPV-Nw", "name": "志祺七七", "lang": "zh", "domain": "mixed"},
+    {"id": "UCLXo7UDZvByw2ixzpQCufnA", "name": "Vox", "lang": "en", "domain": "mixed"},
+    {"id": "UC0p5jTq6Xx_DosDFxVXnWaQ", "name": "The Economist", "lang": "en", "domain": "mixed"},
+
+    {"id": "UChqUTb7kYRX8-EiaN3XFrSQ", "name": "Reuters", "lang": "en", "domain": "politics"},
+    {"id": "UCNye-wNBqNL5ZzHSJj3l8Bg", "name": "Al Jazeera English", "lang": "en", "domain": "politics"},
+    {"id": "UCknLrEdhRCp1aegoMqRaCZg", "name": "DW News", "lang": "en", "domain": "politics"},
+    {"id": "UCb3TZ4SD_Ys3j4z0-8o6auA", "name": "BBC News 中文", "lang": "zh", "domain": "politics"},
+    {"id": "UC99XkAM3Y82ONvdpwUYmOZg", "name": "DW 中文", "lang": "zh", "domain": "politics"},
+    {"id": "UCrbQxu0YkoVWu2dw5b1MzNg", "name": "联合早报", "lang": "zh", "domain": "politics"},
+
+    {"id": "UCIALMKvObZNtJ6AmdCLP7Lg", "name": "Bloomberg Television", "lang": "en", "domain": "finance"},
+    {"id": "UCvJJ_dzjViJCoLf5uKUTwoA", "name": "CNBC", "lang": "en", "domain": "finance"},
+    {"id": "UCoUxsWakJucWg46KW5RsvPw", "name": "Financial Times", "lang": "en", "domain": "finance"},
+
+    {"id": "UCddiUEpeqJcYeBxX1IVBKvQ", "name": "The Verge", "lang": "en", "domain": "tech"},
+
+    {"id": "UC7c8mE90qCtu11z47U0KErg", "name": "Nature", "lang": "en", "domain": "science"},
+    {"id": "UCv0aU2eKry3kdSTnFa8QAWA", "name": "Science Magazine", "lang": "en", "domain": "science"},
+    {"id": "UCLA_DiR1FfKNvjuUpBHmylQ", "name": "NASA", "lang": "en", "domain": "science"},
+
+    {"id": "UC07-dOwgza1IguKA86jqxNA", "name": "WHO", "lang": "en", "domain": "health"},
+    {"id": "UC89FjSf9AT1O2qw6vxrrxDQ", "name": "STAT", "lang": "en", "domain": "health"},
+
+    {"id": "UCiWLfSweyRNmLpgEHekhoAg", "name": "ESPN", "lang": "en", "domain": "sports"},
+    {"id": "UCcw05gGzjLIs5dnxGkQHMvw", "name": "Sky Sports News", "lang": "en", "domain": "sports"},
+
+    {"id": "UCgRQHK8Ttr1j9xCEpCAlgbQ", "name": "Variety", "lang": "en", "domain": "entertainment"}
+  ]
+}

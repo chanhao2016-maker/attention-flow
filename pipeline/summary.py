@@ -21,6 +21,11 @@ WHAT HAPPENED   up to 3 Current events sentences linked to the thing's articles 
                 the most cited first, shown in date order.
 WHAT FOLLOWED   Current events sentences linked to them after the period ended: how many, until
                 when, and the latest two.
+VIDEOS     videos from the channels in config/channels.json, published inside the period, whose title,
+           chapter list or first lines of description name one of the thing's three main articles:
+           its English title, its Chinese names from Wikidata (simplified and traditional), and for a
+           person also the surname alone.  Up to 4 per thing, most viewed first.  Each domain also
+           lists the most viewed videos of its own channels in the period (shorts left out).
 """
 import gzip
 import json
@@ -32,6 +37,12 @@ import numpy as np
 import pyarrow as pa
 
 from domains import DOMAINS, EXCLUDED
+
+try:
+    from opencc import OpenCC
+    _S, _T = OpenCC("t2s"), OpenCC("s2t")
+except ImportError:          # without it, Chinese names match only in the form Wikidata gives
+    _S = _T = None
 
 PER_MONTH = 150     # rising articles kept per month
 SHOW = 5            # things shown per domain and period
@@ -260,6 +271,83 @@ def period_things(p, by_month):
     return sorted(things, key=lambda t: -t["views"])
 
 
+
+CJK = re.compile(r"[\u3400-\u9fff]")
+CHAPTER = re.compile(r"^\s*\(?((?:\d{1,2}:)?\d{1,2}:\d{2})\)?\s*[-–—|:：]?\s*(.+?)\s*$")
+
+
+def load_videos(raw_dir, config_path):
+    """-> (videos sorted by time, {channel id: channel})"""
+    chans = {}
+    if config_path.exists():
+        chans = {c["id"]: c for c in json.loads(config_path.read_text(encoding="utf-8"))["channels"]}
+    vids, seen = [], set()
+    for f in sorted((raw_dir / "channel_videos").glob("*/*.jsonl.gz")):
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                v = json.loads(line)
+                if v["id"] in seen or v["ch"] not in chans:
+                    continue
+                seen.add(v["id"])
+                chapters = []
+                for l in (v.get("desc") or "").splitlines():
+                    m = CHAPTER.match(l)
+                    if m and len(m.group(2)) > 1:
+                        chapters.append([m.group(1), m.group(2)[:90]])
+                v["date"] = date.fromisoformat(v["t"][:10])
+                v["chapters"] = chapters
+                v["text"] = " ".join([v.get("title") or "", " ".join(c[1] for c in chapters),
+                                      (v.get("desc") or "")[:300]]).lower()
+                vids.append(v)
+    vids.sort(key=lambda v: v["date"])
+    return vids, chans
+
+
+def load_names(raw_dir):
+    out = defaultdict(set)
+    f = raw_dir / "names.jsonl.gz"
+    if f.exists():
+        with gzip.open(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                r = json.loads(line)
+                for n in r.get("zh") or []:
+                    out[r["a"]].add(n)
+                    if _S:
+                        out[r["a"]] |= {_S.convert(n), _T.convert(n)}
+    return out
+
+
+def match_terms(article, description, zh):
+    """Lower-case strings that name the article in a video title."""
+    base = name(article).split(" (")[0]
+    terms = set()
+    if len(base) >= 4:
+        terms.add(base.lower())
+    person = bool(re.search(r"\b(born|\d{4}\s*[–-]\s*\d{4})", description or ""))
+    if person and " " in base and len(base.split()[-1]) >= 5:
+        terms.add(base.split()[-1].lower())          # "Altman"
+    for n in zh.get(article, ()):
+        n = re.sub(r"\s*[（(].*?[)）]\s*", "", n).strip()   # drop "(2022年至今)"
+        if len(n) >= 3 or (len(n) >= 2 and not CJK.search(n)):
+            terms.add(n.lower())
+        if "·" in n and person:                     # 山姆·奧特曼 -> 奧特曼
+            last = n.split("·")[-1]
+            if len(last) >= 3:
+                terms.add(last.lower())
+    return terms
+
+
+def in_period(vids, start, end):
+    from bisect import bisect_left, bisect_right
+    keys = [v["date"] for v in vids]
+    return vids[bisect_left(keys, start):bisect_right(keys, end)]
+
+
+def video_out(v, chans):
+    return {"id": v["id"], "title": v.get("title"), "channel": chans[v["ch"]]["name"], "date": v["date"],
+            "views": v.get("views"), "chapters": v["chapters"][:8]}
+
+
 def build_summary(con, site_dir, raw_dir, latest):
     con.execute(RISING_SQL.format(per_month=PER_MONTH))
     by_month = month_things(con)
@@ -340,6 +428,11 @@ def build_summary(con, site_dir, raw_dir, latest):
         cov = sum(v for d, v in tot.items() if d != "unclassified") / all_v
         return {d: tot.get(d, 0) / cls for d in DOMAINS}, ev, cov
 
+    # videos from the chosen channels
+    vids, chans = load_videos(raw_dir, raw_dir.parent.parent / "config" / "channels.json")
+    zh = load_names(raw_dir)
+    vid_from = vids[0]["date"] if vids else None
+
     os_dir = site_dir / "summary"
     os_dir.mkdir(exist_ok=True)
     index = []
@@ -353,6 +446,9 @@ def build_summary(con, site_dir, raw_dir, latest):
             prev_of[b["id"]] = a
     for p in ps:
         share, ev, cov = dom_stats(p)
+        pv = in_period(vids, p["start"], p["data_end"]) if vid_from and p["data_end"] >= vid_from else []
+        long_pv = [v for v in pv if (v.get("dur") or 999) >= 60]       # leave shorts out
+        used = set()
         prev_share = dom_stats(prev_of[p["id"]])[0] if p["id"] in prev_of else {}
         doms = {}
         for d in DOMAINS + ["unclassified"]:
@@ -365,6 +461,12 @@ def build_summary(con, site_dir, raw_dir, latest):
                 if signal_from and p["end"] >= signal_from and terms:
                     sig = {"google": mentions(trends, p, terms), "youtube": mentions(yt, p, terms)}
                 af = after.get(k)
+                vterms = set()
+                for a, _ in t["members"][:3]:
+                    vterms |= match_terms(a, desc.get(a), zh)
+                hits = [v for v in long_pv if any(x in v["text"] for x in vterms)] if vterms else []
+                hits.sort(key=lambda v: -(v.get("views") or 0))
+                used.update(v["id"] for v in hits)
                 items.append({
                     "title": name(t["title"]),
                     "article": t["members"][0][0],
@@ -376,17 +478,34 @@ def build_summary(con, site_dir, raw_dir, latest):
                     "followed": None if not af else {"n": af["n"], "last": af["last_date"],
                                                      "latest": [clean(x) for x in af["latest"]]},
                     "signals": sig,
+                    "videos": [video_out(v, chans) for v in hits[:4]],
+                    "n_videos": len(hits),
                 })
             if d == "unclassified" and not items:
                 continue
             doms[d] = {"share": round(share.get(d, 0), 4), "share_prev": round(prev_share[d], 4) if d in prev_share else None,
                        "events": ev.get(d, 0), "items": items}
+        # what each domain's own channels talked about most, beyond the things above
+        for d, D in doms.items():
+            own = [v for v in long_pv if chans[v["ch"]].get("domain") == d and v["id"] not in used]
+            own.sort(key=lambda v: -(v.get("views") or 0))
+            D["channel_videos"] = [video_out(v, chans) for v in own[:5]]
         meta = {k: p[k] for k in ("id", "kind", "label", "start", "end", "data_end", "partial", "short_baseline")}
         meta["coverage"] = round(cov, 3)
         index.append(meta)
         (os_dir / f"{p['id']}.json").write_text(
             json.dumps({**meta, "domains": doms}, ensure_ascii=False, default=str, separators=(",", ":")), encoding="utf-8")
     (os_dir / "index.json").write_text(json.dumps(index, ensure_ascii=False, default=str, separators=(",", ":")), encoding="utf-8")
+
+    # articles whose Chinese names the video matching needs, newest period first, for fetch_names.py
+    names_wanted, seen_n = [], set()
+    for p, d, i, t in sorted(shown, key=lambda x: x[0]["start"], reverse=True):
+        for a, _ in t["members"][:3]:
+            if a not in seen_n:
+                seen_n.add(a)
+                names_wanted.append(a)
+    with open(raw_dir / "names_wanted.txt.gz", "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as fh:
+        fh.write("\n".join(names_wanted).encode("utf-8"))
 
     # articles the summaries need a domain for, newest month first, for fetch_topics.py
     wanted = [r[0] for r in con.execute("""
@@ -395,4 +514,5 @@ def build_summary(con, site_dir, raw_dir, latest):
     # mtime=0: the file only changes (and gets committed) when the list does
     with open(raw_dir / "topics_wanted.txt.gz", "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as fh:
         fh.write("\n".join(wanted).encode("utf-8"))
-    return {"periods": len(ps), "things_shown": len(shown), "wanted": len(wanted)}
+    return {"periods": len(ps), "things_shown": len(shown), "wanted": len(wanted),
+            "videos": len(vids), "names_wanted": len(names_wanted)}
