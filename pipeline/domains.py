@@ -1,4 +1,4 @@
-"""The nine domains of attention, and how each source's own labels map onto them.
+"""The eleven domains of attention, and how each source's own labels map onto them.
 
 Wikipedia: Wikimedia's article topic model gives every article a few of ~64 topics with a
 score (e.g. Culture.Sports 0.96). An article's domain is the domain whose mapped topics have
@@ -8,10 +8,10 @@ Broad "catch-all" topics (ending in *) only count when nothing specific matched.
 YouTube: every video has one category chosen by its uploader.
 """
 
-DOMAINS = ["tech", "finance", "entertainment", "life", "sports", "politics", "science", "health", "civilization", "disaster"]
+DOMAINS = ["tech", "finance", "entertainment", "life", "sports", "politics", "crime", "science", "health", "civilization", "disaster"]
 LABELS = {
     "tech": "科技", "finance": "金融", "entertainment": "娱乐", "life": "生活", "sports": "体育",
-    "politics": "政治", "science": "科学", "health": "健康", "civilization": "文明", "disaster": "灾难与意外",
+    "politics": "政治", "crime": "罪案与司法", "science": "科学", "health": "健康", "civilization": "文明", "disaster": "灾难与意外",
     "people": "人物", "places": "地方", "other": "其他",
     "adult": "成人内容", "disambig": "消歧义页", "automated": "疑似自动流量",
 }
@@ -59,6 +59,7 @@ FALLBACK = {
 
 import re
 
+NOT_CRIME = re.compile(r"politic|president|prime minister|minister|senator|assassinat|terror|militant|insurgen|war crime", re.I)
 NOT_ADULT = re.compile(r"regulation|proposal|legislation|\blaws?\b|\bact\b|anti-|activis|campaign|detection|group", re.I)
 
 # Second opinion from the article's one-line Wikipedia description ("Prime Minister of Israel",
@@ -87,15 +88,21 @@ DESC_RULES = [
                 r"spacecraft|space probe|chemical element|mineral|volcano\b|geolog"),
     ("life", r"\bchef|food|dish\b|cuisine|drink|beverage|restaurant|fashion|\bcar\b|automobile|vehicle|airline|"
              r"airport|hotel|holiday|festival|\bdog\b|\bcat\b|\bbrand\b|retail"),
+    # crime and justice: murders, disappearances, fraud, trials. Terrorism, war and assassinations
+    # of politicians stay with politics.
+    ("crime", r"murder|homicide|\bkilling\b|killing of|\bkiller\b|serial|kidnap|abduct|disappearance|"
+              r"stabbing|(?<!military )shooting|\bshooter|robbery|heist|\btheft|fraud|\bscam|ponzi|embezzl|"
+              r"brib|gangster|mobster|\bmafia|cartel|drug lord|trafficker|\bcrime|criminal|convicted|sentenced|"
+              r"\btrial\b|court case|lawsuit|legal case|\bprison|inmate|death row|\bcult\b|true crime"),
     ("politics", r"far-right|far-left|nationalist|militant|extremist|insurgen|separatist|armed conflict|"
-                 r"\bconflict\b|invasion|ceasefire|killer|serial|gangster|cartel|fraud"),
+                 r"\bconflict\b|invasion|ceasefire"),
     ("civilization", r"historian|philosopher|relig|saint|church|bishop|\bpope|activist|human rights|indigenous|"
                      r"language|empire|dynasty|ancient|civiliz|oldest|education|universit|climate|environmental"),
     ("politics", r"president|prime minister|politician|minister|senator|congress|parliament|member of the|governor|"
                  r"mayor|election|referendum|political|diplomat|monarch|\bking\b|\bqueen\b|prince|military|"
-                 r"\bgeneral\b|\barmy\b|\bwar\b|battle|soldier|lawyer|prosecutor|attorney|judge|\bcourt|trial|murder|killing|"
-                 r"shooting|bombing|attack|massacre|terror|crime|criminal|kidnap|assassinat|riot|protest|"
-                 r"spy|police|prison|convicted|government|policy|sanction"),
+                 r"\bgeneral\b|\barmy\b|\bwar\b|battle|soldier|lawyer|prosecutor|attorney|judge|\bcourt|"
+                 r"bombing|attack|massacre|terror|assassinat|riot|protest|"
+                 r"spy|police|government|policy|sanction"),
 ]
 DESC_RULES = [(d, re.compile(rx, re.I)) for d, rx in DESC_RULES]
 
@@ -111,6 +118,9 @@ def domain_from_desc(desc):
             # laws, campaigns and groups *about* pornography are policy and society, not adult content
             if d == "adult" and NOT_ADULT.search(desc):
                 continue
+            # killings of political figures and terrorist attacks are politics, not crime
+            if d == "crime" and NOT_CRIME.search(desc):
+                continue
             return d
     return None
 
@@ -120,9 +130,9 @@ def classify(topics, desc=None, article=None):
     if article in ADULT_TITLES:      # exact titles only: "XXX (2002 film)" is an action film
         return "adult", "list"
     by_desc = domain_from_desc(desc)
-    # exclusions and disasters are named plainly in descriptions, and the topic model has no
-    # topic for them, so the description decides first
-    if by_desc in EXCLUDED or by_desc == "disaster":
+    # exclusions, disasters and crimes are named plainly in descriptions, and the topic model has
+    # no topic for them, so the description decides first
+    if by_desc in EXCLUDED or by_desc in ("disaster", "crime"):
         return by_desc, "description"
     # for people, the description names their occupation, which says more than the topics
     # their article links to (an actress who campaigns on social issues is still an actress)

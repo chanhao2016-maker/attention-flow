@@ -112,7 +112,7 @@ function renderShare() {
 
 // ---------- DOMAINS ----------
 const DCOL = {tech: '#2563eb', finance: '#059669', entertainment: '#ff5a36', life: '#eab308', sports: '#0891b2',
-  politics: '#be123c', science: '#7c3aed', health: '#ec4899', civilization: '#92400e', disaster: '#4d7c0f', people: '#9aa0ae', places: '#b9bdc8', other: '#d4d6dc'};
+  politics: '#be123c', crime: '#44403c', science: '#7c3aed', health: '#ec4899', civilization: '#92400e', disaster: '#4d7c0f', people: '#9aa0ae', places: '#b9bdc8', other: '#d4d6dc'};
 const HOW = {model: '主题模型', description: '简短描述', 'model (broad)': '主题模型（粗略）', list: '名单'};
 const pct = (x) => x == null ? '—' : (x * 100 >= 10 ? Math.round(x * 100) : (x * 100).toFixed(1)) + '%';
 function renderDomains() {
@@ -347,7 +347,7 @@ async function renderSummary() {
   const prevWord = {month: '上个月', half: '上一个半年', year: '前一年'}[p.kind];
   $('#s-title').textContent = p.label + (p.partial && p.end > p.data_end ? '（进行中）' : '');
   $('#s-sub').textContent = `${p.start} → ${p.data_end}`;
-  const notes = [`各领域里关注度比平常明显升高的事，按浏览量排列。领域比例是该期间维基热门浏览量的分布，箭头是和${prevWord}相比。`];
+  const notes = [`各领域里浏览量最多的事，相关条目合在一起算。「新升温」是比平常高 2 倍以上，「持续关注」是平常就这么多人看。领域比例是该期间维基热门浏览量的分布，箭头是和${prevWord}相比。`];
   if (p.coverage < 0.9) notes.push(`这段期间有 ${pct(1 - p.coverage)} 的浏览量还没分类，部分事情暂时放在「待分类」，之后会自动归位。`);
   if (p.short_baseline) notes.push('这是数据最开头的几个月，没有满 6 个月的历史可以比较，结果比较粗略。');
   $('#s-note').textContent = notes.join(' ');
@@ -360,7 +360,8 @@ async function renderSummary() {
       d === 'unclassified' ? el('span', {class: 'm'}, '还在等主题模型分类的条目') :
         el('span', {class: 'm num'}, '维基浏览 ' + pct(D.share),
           ch == null || Math.abs(ch) < 0.002 ? '' : el('span', {class: ch > 0 ? 'up' : 'down'}, (ch > 0 ? ' ▲' : ' ▼') + pct(Math.abs(ch))),
-          D.events ? ` · 新闻记录 ${nf.format(D.events)} 则` : ''));
+          D.events ? ` · 新闻记录 ${nf.format(D.events)} 则` : '',
+          D.shown_share ? ` · 下面几件事占这个领域浏览量的 ${pct(D.shown_share)}` : ''));
     const items = D.items.length ? D.items.map((t) => thingEl(t, p)) : [el('p', {class: 'none', style: 'padding:10px 0;border-top:1px solid var(--line);margin:0'}, '这段期间没有明显升温的事。')];
     const cv = D.channel_videos && D.channel_videos.length
       ? el('div', {class: 'chv'}, el('div', {class: 'lab v'}, '这个领域的频道在讲什么'), el('ul', {class: 'vids'}, D.channel_videos.map(videoEl)))
@@ -370,6 +371,7 @@ async function renderSummary() {
   box.replaceChildren(...cards);
 }
 function noEvent(t, p) {
+  if (t.status !== 'rising' && !/[–-]\s*\d{4}\)?\s*$/.test(t.description || '')) return '长期都有很多人看，这段期间没有对应的新闻事件。';
   // Current events lists deaths on a separate page, so a death is read from the article's description
   const m = /[–-]\s*(\d{4})\)?\s*$/.exec(t.description || '');
   const died = m && +m[1] >= +p.start.slice(0, 4) && +m[1] <= +p.end.slice(0, 4);
@@ -382,8 +384,9 @@ function thingEl(t, p) {
   const sig = t.signals && (t.signals.google || t.signals.youtube)
     ? ` · Google 热搜 ${t.signals.google} 次 · YouTube 热门标题 ${t.signals.youtube} 次` : '';
   return el('div', {class: 'thing'},
-    el('a', {class: 'tt', href: wiki(t.article), target: '_blank', rel: 'noopener'}, t.title),
-    el('div', {class: 'meta num'}, `${short(t.views)} 次浏览 · 平常的 ${t.lift >= 100 ? Math.round(t.lift) : t.lift} 倍` + sig + (t.description ? ' · ' + t.description : '')),
+    el('div', {class: 'th'}, el('span', {class: 'badge ' + (t.status === 'rising' ? 'b-up' : 'b-st')}, t.status === 'rising' ? '新升温' : '持续关注'),
+      el('a', {class: 'tt', href: wiki(t.article), target: '_blank', rel: 'noopener'}, t.title)),
+    el('div', {class: 'meta num'}, `${short(t.views)} 次浏览` + (t.status === 'rising' ? ` · 平常的 ${t.lift >= 100 ? Math.round(t.lift) : t.lift} 倍` : '') + sig + (t.description ? ' · ' + t.description : '')),
     t.happened.length
       ? [el('div', {class: 'lab'}, '发生了什么'), el('ul', {}, t.happened.map((e) => el('li', {}, el('span', {class: 'dt'}, md(e.date)), e.text)))]
       : el('div', {class: 'none'}, noEvent(t, p)),

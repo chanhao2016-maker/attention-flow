@@ -62,7 +62,7 @@ button,input,select{font:inherit;color:inherit}
   <div class="wrap">
     <div>
       <h1>按领域看，世界上正在发生什么</h1>
-      <p>每个领域里，这段时间关注度比平常明显升高的事情：发生了什么，后来又怎样。每天自动更新，可以回看到 2015 年。</p>
+      <p>每个领域里，这段时间最多人关注的事情：发生了什么，后来又怎样，哪些是新升温的。每天自动更新，可以回看到 2015 年。</p>
     </div>
     <div class="figs">
       <div class="fig"><b class="num" id="f-share">—</b><span>热榜前 100 的浏览量里，跟新闻事件有关的比例（近 30 天中位数）</span></div>
@@ -128,6 +128,10 @@ button,input,select{font:inherit;color:inherit}
 .thing .rel{font-size:12px;color:var(--mute);margin-top:6px}
 .thing details summary{cursor:pointer;font-size:13px;color:var(--mute)}
 .lab.v{color:#b91c1c}
+.thing .th{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.badge{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.b-up{background:#fde8e3;color:#9a2d12}
+.b-st{background:#e8eaee;color:#3d4250}
 .vids{list-style:none;padding:0 !important;margin:2px 0 0;font-size:14px}
 .vids li{margin:0 0 8px}
 .vids a{text-decoration:none;font-weight:500}.vids a:hover{text-decoration:underline}
@@ -325,8 +329,9 @@ code{background:var(--panel);padding:1px 5px;border-radius:5px;font-size:.92em;o
   <p>某天热门的条目，如果在前 3 天内被任何事件提到（作为故事、主题或句中的链接），就算对应。对应不到的，多半是娱乐、体育、名人新闻，或纯粹的好奇。</p>
   <h3>期间总结怎么挑出来</h3>
   <ul>
-    <li><b>升温</b>：一个条目这个月的浏览量，达到它过去 6 个月平均水平的 2 倍以上，才算「升温」。只看总量的话，娱乐永远排第一；跟自己的平常比，政治、科学这些领域的突发事件才挑得出来。</li>
-    <li><b>同一件事</b>：同一个月里升温的条目，被当天发生的事记在同一个故事下，或在同一句新闻里一起出现、走势也相近，就合并成一件事。只是同一天一起变热不算，因为毫不相关的事常常同一天爆红。</li>
+    <li><b>排序</b>：每个领域按浏览量排，权重放在大多数人的注意力上。每件事标出「新升温」（这个月的浏览量是它过去 6 个月平均的 2 倍以上）或「持续关注」（平常就这么多人看）。</li>
+    <li><b>候选</b>：每个月全站浏览量前 300 名、升温最多的 150 名，加上每个领域自己的前 20 名，所以健康、灾难这些小领域不会被挤掉。</li>
+    <li><b>同一件事</b>：同一个月里的候选条目，被当天发生的事记在同一个故事下，或在同一句新闻里一起出现、走势也相近，就合并成一件事。只是同一天一起变热不算，因为毫不相关的事常常同一天爆红。</li>
     <li><b>发生了什么</b>：期间内跟这件事有关的新闻记录，挑引用来源最多的 3 则，按日期排列。<b>后来怎样</b>：期间结束后还有几则相关记录、最近一则是什么。</li>
     <li><b>半年、一年</b>：把各个月升温的事加总。</li>
     <li>2015 年下半年没有满 6 个月的历史可以比较，结果比较粗略。还没分类的条目会先放在「待分类」，程序每天往回补分类。</li>

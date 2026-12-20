@@ -2,6 +2,10 @@
 
 Definitions (also in README.md):
 
+WHAT IS SHOWN   per domain, the things with the most views in the period (weight on where most
+                attention went), each marked "rising" (at least twice its usual level) or "steady".
+                Candidates per month: the 300 most viewed articles, the 150 most viewed rising ones, and
+                each domain's 20 most viewed (so small domains such as health are not crowded out).
 RISING     An article is rising in a month when its views that month are at least twice its usual
            level: the average of its monthly views over the 6 months before, scaled to the days the
            month has data for, plus a floor of 3 days at the top list's entry level (so an article
@@ -22,7 +26,8 @@ WHAT HAPPENED   up to 3 Current events sentences linked to the thing's articles 
 WHAT FOLLOWED   Current events sentences linked to them after the period ended: how many, until
                 when, and the latest two.
 VIDEOS     videos from the channels in config/channels.json, published inside the period, whose title
-           or chapter list names one of the thing's three main articles (or whose first lines of
+           or chapter list names one of the thing's three main articles (for a steady thing: the title
+           only, since names like ChatGPT come up in passing everywhere) (or whose first lines of
            description name it in full: several words, or a Chinese name):
            its English title, its Chinese names from Wikidata (simplified and traditional), and for a
            person also the surname alone.  Up to 4 per thing, most viewed first.  Each domain also
@@ -46,13 +51,15 @@ except ImportError:          # without it, Chinese names match only in the form 
     _S = _T = None
 
 PER_MONTH = 150     # rising articles kept per month
+TOP_MONTH = 300     # most viewed articles kept per month, rising or not
+PER_DOMAIN = 20     # and each domain's own 20 most viewed, so small domains are not crowded out
 SHOW = 5            # things shown per domain and period
 
 # Current events categories -> domain (for counting what was recorded as happening)
 CATEGORY_DOMAIN = {
     "armed conflicts and attacks": "politics", "armed attacks and conflicts": "politics",
     "attacks and armed conflicts": "politics", "international relations": "politics",
-    "politics and elections": "politics", "law and crime": "politics", "religion and politics": "politics",
+    "politics and elections": "politics", "law and crime": "crime", "religion and politics": "politics",
     "arts and culture": "entertainment", "business and economy": "finance", "businesses and economy": "finance",
     "disasters and accidents": "disaster", "disasters and incidents": "disaster",
     "health and environment": "health", "science and technology": "science", "sports": "sports",
@@ -79,9 +86,12 @@ WITH r AS (
        AND b.m BETWEEN a.m - INTERVAL 6 MONTH AND a.m - INTERVAL 1 MONTH
   GROUP BY a.m, a.article, a.v, a.ndays
 )
-SELECT *, v / (base + floor) AS lift FROM r
-WHERE v / (base + floor) >= 2
-QUALIFY row_number() OVER (PARTITION BY m ORDER BY v DESC) <= {per_month};
+, l AS (SELECT r.*, v / (base + floor) AS lift, coalesce(ad.domain, '?') AS dom
+           FROM r LEFT JOIN article_domain ad USING (article))
+SELECT * EXCLUDE (dom) FROM l
+QUALIFY row_number() OVER (PARTITION BY m ORDER BY v DESC) <= {top_month}
+     OR (lift >= 2 AND row_number() OVER (PARTITION BY m, lift >= 2 ORDER BY v DESC) <= {per_month})
+     OR row_number() OVER (PARTITION BY m, dom ORDER BY v DESC) <= {per_domain};
 """
 
 
@@ -185,14 +195,13 @@ def month_things(con):
         with np.errstate(invalid="ignore", divide="ignore"):
             cc = np.nan_to_num(np.corrcoef(mat)) if len(arts) > 1 else np.ones((1, 1))
         ndays = {r["article"]: r["ndays"] for r in rows}
-        for i_a, a in enumerate(arts):
-            for b in arts[i_a + 1:]:
-                c = cc[idx[a], idx[b]]
-                if c >= 0.8 and frozenset((a, b)) in co.get(m, ()):
-                    u.join(a, b)
-                elif (c >= 0.9 and ndays[a] >= 3 and ndays[b] >= 3
-                      and words(a) & words(b)):
-                    u.join(a, b)
+        ii, jj = np.where(np.triu(cc, 1) >= 0.8)          # only pairs that move together are checked
+        for i, j in zip(ii, jj):
+            a, b = arts[i], arts[j]
+            if frozenset((a, b)) in co.get(m, ()):
+                u.join(a, b)
+            elif cc[i, j] >= 0.9 and ndays[a] >= 3 and ndays[b] >= 3 and words(a) & words(b):
+                u.join(a, b)
         groups = defaultdict(list)
         for r in rows:
             groups[u.find(r["article"])].append(r)
@@ -219,8 +228,10 @@ def month_things(con):
                 dom = "other"
             shared = {story.get((m, a)) for a in members} - {None}
             title = next((s for s in shared if s in members), None) or members[0]
+            usual = sum(r["v"] / r["lift"] for r in g)          # the members' usual level, summed
             things.append({"title": title, "members": [(r["article"], r["v"]) for r in g],
-                           "views": sum(r["v"] for r in g), "lift": max(r["lift"] for r in g), "domain": dom})
+                           "views": sum(r["v"] for r in g), "usual": usual,
+                           "lift": sum(r["v"] for r in g) / usual, "domain": dom})
         out[m] = sorted(things, key=lambda t: -t["views"])
     return out
 
@@ -256,10 +267,11 @@ def period_things(p, by_month):
     acc = {}
     for m in p["months"]:
         for t in by_month.get(m, []):
-            a = acc.setdefault(t["title"], {"title": t["title"], "members": {}, "views": 0, "lift": 0,
+            a = acc.setdefault(t["title"], {"title": t["title"], "members": {}, "views": 0, "usual": 0,
                                             "domain": t["domain"], "peak": (0, m)})
             a["views"] += t["views"]
-            a["lift"] = max(a["lift"], t["lift"])
+            a["usual"] += t["usual"]
+            a["lift"] = a["views"] / a["usual"]
             for art, v in t["members"]:
                 a["members"][art] = a["members"].get(art, 0) + v
             if t["views"] > a["peak"][0]:
@@ -358,7 +370,7 @@ def video_out(v, chans):
 
 
 def build_summary(con, site_dir, raw_dir, latest):
-    con.execute(RISING_SQL.format(per_month=PER_MONTH))
+    con.execute(RISING_SQL.format(per_month=PER_MONTH, top_month=TOP_MONTH, per_domain=PER_DOMAIN))
     by_month = month_things(con)
     if not by_month:
         return
@@ -435,7 +447,7 @@ def build_summary(con, site_dir, raw_dir, latest):
         all_v = sum(tot.values()) or 1
         cls = sum(v for d, v in tot.items() if d in DOMAINS) or 1
         cov = sum(v for d, v in tot.items() if d != "unclassified") / all_v
-        return {d: tot.get(d, 0) / cls for d in DOMAINS}, ev, cov
+        return {d: tot.get(d, 0) / cls for d in DOMAINS}, ev, cov, tot
 
     # videos from the chosen channels
     vids, chans = load_videos(raw_dir, raw_dir.parent.parent / "config" / "channels.json")
@@ -454,7 +466,7 @@ def build_summary(con, site_dir, raw_dir, latest):
         for a, b in zip(lst, lst[1:]):
             prev_of[b["id"]] = a
     for p in ps:
-        share, ev, cov = dom_stats(p)
+        share, ev, cov, tot = dom_stats(p)
         pv = in_period(vids, p["start"], p["data_end"]) if vid_from and p["data_end"] >= vid_from else []
         long_pv = [v for v in pv if (v.get("dur") or 999) >= 60]       # leave shorts out
         used = set()
@@ -477,8 +489,14 @@ def build_summary(con, site_dir, raw_dir, latest):
                 # a description only counts when it names the thing in full (several words, or a
                 # Chinese name): single words and surnames turn up in unrelated news round-ups
                 rx_desc = term_regex({x for x in vterms if " " in x or (CJK.search(x) and len(x) >= 3)})
-                strong = [v for v in long_pv if rx and rx.search(v["text"])]
-                weak = [v for v in long_pv if rx_desc and v not in strong and rx_desc.search(v["desc_text"])]
+                if t["lift"] >= 2:
+                    strong = [v for v in long_pv if rx and rx.search(v["text"])]
+                    weak = [v for v in long_pv if rx_desc and v not in strong and rx_desc.search(v["desc_text"])]
+                else:
+                    # steady names (ChatGPT, YouTube, Google) are mentioned in passing everywhere:
+                    # only videos whose title is about them count
+                    strong = [v for v in long_pv if rx and rx.search((v.get("title") or "").lower())]
+                    weak = []
                 strong.sort(key=lambda v: -(v.get("views") or 0))
                 weak.sort(key=lambda v: -(v.get("views") or 0))
                 hits = strong + weak
@@ -488,6 +506,7 @@ def build_summary(con, site_dir, raw_dir, latest):
                     "article": t["members"][0][0],
                     "description": desc.get(t["members"][0][0]),
                     "views": t["views"], "lift": round(t["lift"], 1),
+                    "status": "rising" if t["lift"] >= 2 else "steady",
                     "members": [[name(a), v] for a, v in t["members"][:8]],
                     "happened": [{"date": e["date"], "text": clean(e["text"]), "sources": e["n_sources"]}
                                  for e in sorted(during.get(k, []), key=lambda e: e["date"])],
@@ -500,7 +519,8 @@ def build_summary(con, site_dir, raw_dir, latest):
             if d == "unclassified" and not items:
                 continue
             doms[d] = {"share": round(share.get(d, 0), 4), "share_prev": round(prev_share[d], 4) if d in prev_share else None,
-                       "events": ev.get(d, 0), "items": items}
+                       "events": ev.get(d, 0), "items": items, "views": tot.get(d, 0),
+                       "shown_share": round(sum(i["views"] for i in items) / tot[d], 3) if tot.get(d) else None}
         # what each domain's own channels talked about most, beyond the things above
         for d, D in doms.items():
             own = [v for v in long_pv if chans[v["ch"]].get("domain") == d and v["id"] not in used]
