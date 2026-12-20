@@ -21,8 +21,9 @@ WHAT HAPPENED   up to 3 Current events sentences linked to the thing's articles 
                 the most cited first, shown in date order.
 WHAT FOLLOWED   Current events sentences linked to them after the period ended: how many, until
                 when, and the latest two.
-VIDEOS     videos from the channels in config/channels.json, published inside the period, whose title,
-           chapter list or first lines of description name one of the thing's three main articles:
+VIDEOS     videos from the channels in config/channels.json, published inside the period, whose title
+           or chapter list names one of the thing's three main articles (or whose first lines of
+           description name it in full: several words, or a Chinese name):
            its English title, its Chinese names from Wikidata (simplified and traditional), and for a
            person also the surname alone.  Up to 4 per thing, most viewed first.  Each domain also
            lists the most viewed videos of its own channels in the period (shorts left out).
@@ -296,8 +297,8 @@ def load_videos(raw_dir, config_path):
                         chapters.append([m.group(1), m.group(2)[:90]])
                 v["date"] = date.fromisoformat(v["t"][:10])
                 v["chapters"] = chapters
-                v["text"] = " ".join([v.get("title") or "", " ".join(c[1] for c in chapters),
-                                      (v.get("desc") or "")[:300]]).lower()
+                v["text"] = " ".join([v.get("title") or "", " ".join(c[1] for c in chapters)]).lower()
+                v["desc_text"] = (v.get("desc") or "")[:300].lower()
                 vids.append(v)
     vids.sort(key=lambda v: v["date"])
     return vids, chans
@@ -335,6 +336,14 @@ def match_terms(article, description, zh):
             if len(last) >= 3:
                 terms.add(last.lower())
     return terms
+
+
+def term_regex(terms):
+    """English names must match whole words ("dune" is not in "redundant"); Chinese names match anywhere."""
+    if not terms:
+        return None
+    parts = [re.escape(t) if CJK.search(t) else r"(?<![\w])" + re.escape(t) + r"(?![\w])" for t in terms]
+    return re.compile("|".join(sorted(parts, key=len, reverse=True)))
 
 
 def in_period(vids, start, end):
@@ -464,8 +473,15 @@ def build_summary(con, site_dir, raw_dir, latest):
                 vterms = set()
                 for a, _ in t["members"][:3]:
                     vterms |= match_terms(a, desc.get(a), zh)
-                hits = [v for v in long_pv if any(x in v["text"] for x in vterms)] if vterms else []
-                hits.sort(key=lambda v: -(v.get("views") or 0))
+                rx = term_regex(vterms)
+                # a description only counts when it names the thing in full (several words, or a
+                # Chinese name): single words and surnames turn up in unrelated news round-ups
+                rx_desc = term_regex({x for x in vterms if " " in x or (CJK.search(x) and len(x) >= 3)})
+                strong = [v for v in long_pv if rx and rx.search(v["text"])]
+                weak = [v for v in long_pv if rx_desc and v not in strong and rx_desc.search(v["desc_text"])]
+                strong.sort(key=lambda v: -(v.get("views") or 0))
+                weak.sort(key=lambda v: -(v.get("views") or 0))
+                hits = strong + weak
                 used.update(v["id"] for v in hits)
                 items.append({
                     "title": name(t["title"]),
