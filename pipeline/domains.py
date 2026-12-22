@@ -77,11 +77,13 @@ DESC_RULES = [
                r"\bcup\b|championship|\bleague\b|tournament|grand prix|darts|snooker|chess"),
     ("entertainment", r"\bactor|actress|singer|rapper|musician|\bband\b|songwriter|composer|\bfilm|television|"
                       r"\btv\b|presenter|comedian|\bmodel\b|youtuber|streamer|influencer|video game|\balbum|pageant|"
-                      r"\bsong\b|novel|\bdirector|anime|manga|reality show|pornographic|media personality|celebrity"),
+                      r"\bsong\b|novel|\bdirector|anime|manga|reality show|pornographic|media personality|celebrity|"
+                      r"photographer|painter|\bartist|sculptor|illustrator|cartoonist"),
     ("tech", r"software|computer|\bai\b|artificial intelligence|technology|internet|website|programm|smartphone|"
-             r"semiconductor|cryptograph|robot"),
+             r"semiconductor|cryptograph|robot|encyclopedia|chatbot|social network|social media|search engine|"
+             r"web browser|messaging|video-sharing|streaming service"),
     ("finance", r"business|executive|investor|entrepreneur|billionaire|company|corporation|currency|\bbank|"
-                r"economist|financ|stock|conglomerate|retailer"),
+                r"economist|financ|stock|conglomerate|retailer|industrialist|tycoon|magnate"),
     ("health", r"physician|disease|disorder|syndrome|medication|\bdrug\b|virus|infection|medical|surgeon|"
                r"pandemic|epidemic|vaccine"),
     ("science", r"scientist|physicist|chemist|biologist|astronom|mathematician|species|genus|planet|asteroid|"
@@ -107,7 +109,7 @@ DESC_RULES = [
 DESC_RULES = [(d, re.compile(rx, re.I)) for d, rx in DESC_RULES]
 
 
-ADULT_TITLES = {".xxx", "XXX", "XNXX", "XHamster", "XVideos", "Pornhub", "Beeg", "OnlyFans", "Chaturbate", "Stripchat", "SpankBang", "YouPorn", "RedTube"}
+ADULT_TITLES = {".xxx", "Pornography", "XXX", "XNXX", "XHamster", "XVideos", "Pornhub", "Beeg", "OnlyFans", "Chaturbate", "Stripchat", "SpankBang", "YouPorn", "RedTube"}
 
 
 def domain_from_desc(desc):

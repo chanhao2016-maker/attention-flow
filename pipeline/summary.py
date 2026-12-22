@@ -4,6 +4,9 @@ Definitions (also in README.md):
 
 WHAT IS SHOWN   per domain, the things with the most views in the period (weight on where most
                 attention went), each marked "rising" (at least twice its usual level) or "steady".
+                A steady thing is shown only when Current events links it to news in the period; the
+                others are habits (YouTube, ChatGPT) or evergreen subjects (Chernobyl) and are only
+                named in a separate "evergreen" line.
                 Candidates per month: the 300 most viewed articles, the 150 most viewed rising ones, and
                 each domain's 20 most viewed (so small domains such as health are not crowded out).
 RISING     An article is rising in a month when its views that month are at least twice its usual
@@ -377,14 +380,25 @@ def build_summary(con, site_dir, raw_dir, latest):
     ps = periods(sorted(by_month), latest)
     desc = dict(con.execute("SELECT article, description FROM article_domain").fetchall())
 
+    # (month, article) pairs with at least one Current events sentence that month
+    news_ma = set(con.execute("""
+        SELECT DISTINCT date_trunc('month', el.date)::DATE, el.article FROM event_links el
+        WHERE el.article IN (SELECT article FROM rising)""").fetchall())
+
     # which things each period shows, per domain
     shown = []   # (pid, domain, rank, thing)
     for p in ps:
-        per_dom = defaultdict(list)
+        per_dom, evergreen = defaultdict(list), defaultdict(list)
         for t in period_things(p, by_month):
+            # a steady thing with no news in the period is a habit (YouTube, ChatGPT) or an evergreen
+            # subject (Chernobyl, Cleopatra), not something happening: it is listed apart
+            if t["lift"] < 2 and not any((m, a) in news_ma for m in p["months"] for a, _ in t["members"][:5]):
+                if len(evergreen[t["domain"]]) < 5:
+                    evergreen[t["domain"]].append(name(t["title"]))
+                continue
             if len(per_dom[t["domain"]]) < SHOW:
                 per_dom[t["domain"]].append(t)
-        p["_things"] = per_dom
+        p["_things"], p["_evergreen"] = per_dom, evergreen
         for d, ts in per_dom.items():
             for i, t in enumerate(ts):
                 shown.append((p, d, i, t))
@@ -520,6 +534,7 @@ def build_summary(con, site_dir, raw_dir, latest):
                 continue
             doms[d] = {"share": round(share.get(d, 0), 4), "share_prev": round(prev_share[d], 4) if d in prev_share else None,
                        "events": ev.get(d, 0), "items": items, "views": tot.get(d, 0),
+                       "evergreen": p["_evergreen"].get(d, []),
                        "shown_share": round(sum(i["views"] for i in items) / tot[d], 3) if tot.get(d) else None}
         # what each domain's own channels talked about most, beyond the things above
         for d, D in doms.items():

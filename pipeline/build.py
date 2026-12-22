@@ -66,12 +66,28 @@ def load(con):
         FROM raw_top t
         LEFT JOIN floor f USING (date)
         LEFT JOIN raw_mobile m USING (date, article)""")
+    # Partial automated traffic. Bots often fade out instead of stopping, and on the way down an
+    # article's mobile share climbs back above 10% while most of its views are still automated
+    # (Google Chrome, Jan-Feb 2026: 40,000 a day at 17% mobile, against 11,000 at 55% when normal).
+    # The mobile views stay at the human level, so on days when the mobile share is under half the
+    # article's usual share, the human views are estimated as mobile views / usual share.
+    con.execute("""
+        CREATE OR REPLACE TABLE usual_mobile AS
+        SELECT article, quantile_cont(mobile_share, 0.75) AS usual, count(*) AS n
+        FROM top_checked WHERE mobile_share IS NOT NULL AND NOT is_noise
+        GROUP BY article HAVING count(*) >= 20""")
     con.execute("""
         CREATE OR REPLACE TABLE top_daily AS
-        SELECT date, article, views, mobile_share,
+        WITH a AS (
+          SELECT t.date, t.article, t.views AS raw_views, t.mobile_share,
+                 CASE WHEN u.usual >= 0.2 AND t.mobile_share < 0.5 * u.usual
+                      THEN least(t.views, round(t.views * t.mobile_share / u.usual))::BIGINT
+                      ELSE t.views END AS views
+          FROM top_checked t LEFT JOIN usual_mobile u USING (article)
+          WHERE NOT t.is_noise AND coalesce(t.mobile_share, 1) >= 0.10)
+        SELECT date, article, views, mobile_share, raw_views,
                row_number() OVER (PARTITION BY date ORDER BY views DESC) AS rank
-        FROM top_checked
-        WHERE NOT is_noise AND coalesce(mobile_share, 1) >= 0.10""")
+        FROM a""")
 
     # --- reality: Current events -----------------------------------------
     ev = parse_all()
@@ -171,8 +187,16 @@ def load_domains(con):
         FROM c GROUP BY step""")
     con.execute("""
         CREATE OR REPLACE TABLE top_daily AS
-        SELECT date, article, views, mobile_share, row_number() OVER (PARTITION BY date ORDER BY views DESC) AS rank
+        SELECT date, article, views, mobile_share, raw_views, row_number() OVER (PARTITION BY date ORDER BY views DESC) AS rank
         FROM top_daily WHERE article NOT IN (SELECT article FROM adult_articles)""")
+    # views removed as partial automated traffic, reported with the other cleaning steps
+    con.execute("""
+        INSERT INTO cleaning
+        SELECT 'bot_partial', count(DISTINCT article) FILTER (WHERE raw_views > views), sum(raw_views - views),
+               sum(raw_views - views) / (SELECT sum(views) FROM top_checked),
+               sum(raw_views - views) FILTER (WHERE date > (SELECT max(date) FROM top_daily) - 7)
+                 / (SELECT sum(views) FROM top_checked WHERE date > (SELECT max(date) FROM top_checked) - 7)
+        FROM top_daily""")
 
     # YouTube trending charts
     charts, cats, videos = [], [], {}
@@ -456,14 +480,37 @@ def export_domains(con, latest):
         SELECT domain, sum(views) / (SELECT sum(views) FROM top_domain WHERE date > {since}) AS share_of_all
         FROM top_domain WHERE date > {since} AND domain IN {EXCL} GROUP BY domain""")
     cov = con.execute(f"SELECT sum(views) FILTER (WHERE domain IS NOT NULL) / sum(views) FROM top_domain WHERE date > {since}").fetchone()[0]
+    # same rule as the period summary: an article that is only at its usual level and has no news in
+    # the last four weeks is a habit or an evergreen subject, not something happening this week
     top = q(con, f"""
+        WITH wk AS (
+          SELECT domain, article, sum(views) AS views, any_value(description) AS description, any_value(how) AS how
+          FROM top_domain WHERE date > {since} AND domain IS NOT NULL AND domain NOT IN {EXCL} GROUP BY domain, article),
+        usual AS (
+          SELECT article, sum(views) / 180 * 7 AS usual_week FROM top_daily
+          WHERE date BETWEEN {since} - 180 AND {since} - 1 AND article IN (SELECT article FROM wk) GROUP BY article),
+        entry AS (SELECT 3 * avg(mn) AS floor FROM (SELECT date, min(views) AS mn FROM top_daily WHERE date > {since} GROUP BY date)),
+        news AS (SELECT DISTINCT article FROM event_links WHERE date > {since} - 21),
+        s AS (
+          SELECT wk.*, wk.views / (coalesce(u.usual_week, 0) + e.floor) AS lift, n.article IS NOT NULL AS has_news
+          FROM wk CROSS JOIN entry e LEFT JOIN usual u USING (article) LEFT JOIN news n USING (article))
         SELECT * FROM (
-          SELECT domain, article, sum(views) AS views, any_value(description) AS description, any_value(how) AS how,
-                 row_number() OVER (PARTITION BY domain ORDER BY sum(views) DESC) AS rk
-          FROM top_domain WHERE date > {since} AND domain IS NOT NULL AND domain NOT IN {EXCL} GROUP BY domain, article
+          SELECT domain, article, views, description, how, round(lift, 1) AS lift, has_news,
+                 CASE WHEN lift >= 2 THEN 'rising' ELSE 'steady' END AS status,
+                 row_number() OVER (PARTITION BY domain ORDER BY views DESC) AS rk
+          FROM s WHERE lift >= 2 OR has_news
         ) WHERE rk <= 6 ORDER BY domain, rk""")
     yt_latest = con.execute("SELECT max(t) FROM yt_chart").fetchone()[0]
-    yt = {"latest": yt_latest, "share": [], "top": [], "daily": [], "heat": [], "heat_top": [], "heat_date": None}
+    yt = {"latest": yt_latest, "share": [], "top": [], "daily": [], "heat": [], "heat_top": [], "heat_date": None,
+          "channel_top": []}
+    # each domain's own chosen channels (config/channels.json), most viewed long videos of the last 7 days
+    from summary import load_videos, in_period
+    vids, chans = load_videos(RAW, ROOT / "config" / "channels.json")
+    week_v = [v for v in in_period(vids, latest - timedelta(days=6), latest) if (v.get("dur") or 999) >= 60]
+    for d in DOMAINS:
+        own = sorted((v for v in week_v if chans[v["ch"]].get("domain") == d), key=lambda v: -(v.get("views") or 0))
+        yt["channel_top"] += [{"domain": d, "video": v["id"], "title": v["title"], "channel": chans[v["ch"]]["name"],
+                               "date": v["date"], "views": v.get("views")} for v in own[:3]]
     hd = con.execute("SELECT max(date) FROM yt_heat").fetchone()[0]
     if hd:
         yt["heat_date"] = hd

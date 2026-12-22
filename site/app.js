@@ -159,16 +159,17 @@ function renderDomains() {
   }
   $('#dom-cov').textContent = `只画出至少 30% 浏览量已分类的周。目前分类了 ${nf.format((D.method || []).reduce((a, m) => a + m.n, 0))} 个条目。`;
 
-  const ytTop = d3.group(hasYT ? D.youtube.heat_top : (D.youtube.top || []), (r) => r.domain);
+  const ytTop = d3.group(D.youtube.channel_top || [], (r) => r.domain);
   const top = d3.group(D.top, (r) => r.domain);
   $('#dom-cards').replaceChildren(...order.filter((d) => top.has(d) || ytTop.has(d)).map((d) => el('div', {class: 'dcard', style: `--c:${DCOL[d]}`},
     el('h3', {}, D.labels[d], el('span', {}, '维基 ' + pct(wk[d]) + (hasYT ? ' · YouTube ' + pct(yt[d]) : ''))),
     el('ol', {}, (top.get(d) || []).slice(0, 5).map((r) => el('li', {},
+      el('span', {class: 'badge ' + (r.status === 'rising' ? 'b-up' : 'b-st')}, r.status === 'rising' ? '新升温' : '有新闻'), ' ',
       el('a', {href: wiki(r.article), target: '_blank', rel: 'noopener'}, title(r.article)), ' ', el('span', {class: 'muted small num'}, short(r.views)),
       el('span', {class: 'd'}, (r.description || '') + ' · ' + (HOW[r.how] || r.how))))),
-    ytTop.has(d) ? el('div', {class: 'yt'}, el('b', {}, 'YouTube 热门'), ...ytTop.get(d).map((v) => el('div', {},
+    ytTop.has(d) ? el('div', {class: 'yt'}, el('b', {}, '这个领域的频道（近 7 天）'), ...ytTop.get(d).map((v) => el('div', {},
       el('a', {href: 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.video), target: '_blank', rel: 'noopener'}, v.title || v.video),
-      el('span', {class: 'muted small'}, ` · ${v.channel || ''} · ` + (v.per_hour != null ? `每小时 ${short(v.per_hour)} 次播放` : `${v.regions} 个地区榜上`))))) : null)));
+      el('span', {class: 'muted small'}, ` · ${v.channel || ''} · ${md(v.date)}` + (v.views != null ? ` · ${short(v.views)} 次观看` : ''))))) : null)));
 }
 
 // ---------- HISTORY (DuckDB-WASM over Parquet) ----------
@@ -347,7 +348,7 @@ async function renderSummary() {
   const prevWord = {month: '上个月', half: '上一个半年', year: '前一年'}[p.kind];
   $('#s-title').textContent = p.label + (p.partial && p.end > p.data_end ? '（进行中）' : '');
   $('#s-sub').textContent = `${p.start} → ${p.data_end}`;
-  const notes = [`各领域里浏览量最多的事，相关条目合在一起算。「新升温」是比平常高 2 倍以上，「持续关注」是平常就这么多人看。领域比例是该期间维基热门浏览量的分布，箭头是和${prevWord}相比。`];
+  const notes = [`各领域里浏览量最多的事，相关条目合在一起算。「新升温」是比平常高 2 倍以上；「持续关注」是平常就很多人看、而且这段期间有相关新闻。常用网站和常年热门的话题列在卡片底部。领域比例是该期间维基热门浏览量的分布，箭头是和${prevWord}相比。`];
   if (p.coverage < 0.9) notes.push(`这段期间有 ${pct(1 - p.coverage)} 的浏览量还没分类，部分事情暂时放在「待分类」，之后会自动归位。`);
   if (p.short_baseline) notes.push('这是数据最开头的几个月，没有满 6 个月的历史可以比较，结果比较粗略。');
   $('#s-note').textContent = notes.join(' ');
@@ -366,7 +367,10 @@ async function renderSummary() {
     const cv = D.channel_videos && D.channel_videos.length
       ? el('div', {class: 'chv'}, el('div', {class: 'lab v'}, '这个领域的频道在讲什么'), el('ul', {class: 'vids'}, D.channel_videos.map(videoEl)))
       : null;
-    return el('article', {class: 'scard', style: `--c:${DCOL[d] || 'var(--calm)'}`}, head, ...items, cv);
+    const eg = D.evergreen && D.evergreen.length
+      ? el('div', {class: 'rel', style: 'padding:0 0 10px'}, '常年热门（这段期间没有相关新闻，不列入排名）：' + D.evergreen.join('、'))
+      : null;
+    return el('article', {class: 'scard', style: `--c:${DCOL[d] || 'var(--calm)'}`}, head, ...items, cv, eg);
   });
   box.replaceChildren(...cards);
 }
@@ -408,8 +412,8 @@ $('#s-period').addEventListener('change', (e) => { ss.id = e.target.value; rende
 
 function renderCleaning() {
   const C = Object.fromEntries((state.cleaning || []).map((r) => [r.step, r]));
-  const lbl = {noise: '非条目页面', bot: '疑似机器人', adult: '成人内容', automated: '疑似自动流量（不计入领域）'};
-  $('#cleaning').replaceChildren(...['noise', 'bot', 'adult', 'automated'].filter((k) => C[k]).map((k) => el('div', {},
+  const lbl = {noise: '非条目页面', bot: '疑似机器人', bot_partial: '部分自动流量（按手机浏览量回推）', adult: '成人内容', automated: '疑似自动流量（不计入领域）'};
+  $('#cleaning').replaceChildren(...['noise', 'bot', 'bot_partial', 'adult', 'automated'].filter((k) => C[k]).map((k) => el('div', {},
     el('span', {class: 'muted small'}, lbl[k]), el('b', {class: 'num'}, pct(C[k].share)),
     el('span', {class: 'small'}, '的热榜浏览量'), el('div', {class: 'muted small'}, `${nf.format(C[k].articles)} 个条目 · 最近 7 天 ${pct(C[k].share_week || 0)}`))));
 }
