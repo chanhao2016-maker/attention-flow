@@ -25,8 +25,8 @@ import duckdb
 import pyarrow as pa
 
 from parse_events import parse_all
-from domains import ADULT_TITLES, DOMAINS, EXCLUDED, LABELS, YOUTUBE_DOMAIN, classify
-from summary import build_summary
+from domains import ADULT_TITLES, DOMAINS, EXCLUDED, LABELS, YOUTUBE_DOMAIN, classify, is_destination
+from summary import LISTS, build_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
@@ -494,12 +494,19 @@ def export_domains(con, latest):
         s AS (
           SELECT wk.*, wk.views / (coalesce(u.usual_week, 0) + e.floor) AS lift, n.article IS NOT NULL AS has_news
           FROM wk CROSS JOIN entry e LEFT JOIN usual u USING (article) LEFT JOIN news n USING (article))
-        SELECT * FROM (
-          SELECT domain, article, views, description, how, round(lift, 1) AS lift, has_news,
-                 CASE WHEN lift >= 2 THEN 'rising' ELSE 'steady' END AS status,
-                 row_number() OVER (PARTITION BY domain ORDER BY views DESC) AS rk
-          FROM s WHERE lift >= 2 OR has_news
-        ) WHERE rk <= 6 ORDER BY domain, rk""")
+        SELECT domain, article, views, description, how, round(lift, 1) AS lift, has_news,
+               CASE WHEN lift >= 2 THEN 'rising' ELSE 'steady' END AS status
+        FROM s WHERE lift >= 2 OR has_news ORDER BY domain, views DESC""")
+    # websites and apps need to be rising (news about them is about the company); name lists are out
+    kept, per = [], {}
+    for r in top:
+        if LISTS.match(r["article"]) or (r["status"] == "steady" and is_destination(r["article"], r["description"])):
+            continue
+        per[r["domain"]] = per.get(r["domain"], 0) + 1
+        if per[r["domain"]] <= 6:
+            r["rk"] = per[r["domain"]]
+            kept.append(r)
+    top = kept
     yt_latest = con.execute("SELECT max(t) FROM yt_chart").fetchone()[0]
     yt = {"latest": yt_latest, "share": [], "top": [], "daily": [], "heat": [], "heat_top": [], "heat_date": None,
           "channel_top": []}

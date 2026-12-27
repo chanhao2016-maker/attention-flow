@@ -59,15 +59,18 @@ FALLBACK = {
 
 import re
 
-NOT_CRIME = re.compile(r"politic|president|prime minister|minister|senator|assassinat|terror|militant|insurgen|war crime", re.I)
-NOT_ADULT = re.compile(r"regulation|proposal|legislation|\blaws?\b|\bact\b|anti-|activis|campaign|detection|group", re.I)
+NOT_DISASTER = re.compile(r"weapon|\bbomb\b|missile|munition|\bdevice\b", re.I)
+NOT_CRIME = re.compile(r"politic|president|prime minister|minister|senator|assassinat|terror|militant|insurgen|war crime|clinical", re.I)
+NOT_ADULT = re.compile(r"regulation|proposal|legislation|\blaws?\b|(?<!sex )\bact\b|anti-|activis|campaign|detection|group|"
+                       r"legal|minimum age|age of consent|criminal|\bcase\b|\brape\b|provision|\bgods?\b|goddess|ancient|priest", re.I)
 
 # Second opinion from the article's one-line Wikipedia description ("Prime Minister of Israel",
 # "2012 mass shooting in Connecticut"). The topic model is weak on people and on crime, so the
 # description decides when the model only says "a biography" or "a place". Checked in this order.
 DESC_RULES = [
     ("disambig", r"topics referred to by the same term|disambiguation"),
-    ("adult", r"pornograph|adult (video|film|website|entertainment)|sex (website|site)|\bporn"),
+    ("adult", r"pornograph|adult (video|film|website|entertainment)|sex (website|site)|\bporn|"
+              r"sexual (activity|practice|act)|sex act|sex position|\bfetish|paraphilia|\berotic"),
     ("disaster", r"disaster|earthquake|tsunami|flood|hurricane|typhoon|cyclone|tornado|wildfire|bushfire|eruption|"
                  r"landslide|avalanche|drought|famine|heatwave|heat wave|explosion|blast|(?<!market )(?<!stock )crash|"
                  r"derailment|shipwreck|capsiz|sinking|(building|bridge|structural|mine|dam|stadium|roof) collapse|"
@@ -84,18 +87,18 @@ DESC_RULES = [
              r"web browser|messaging|video-sharing|streaming service"),
     ("finance", r"business|executive|investor|entrepreneur|billionaire|company|corporation|currency|\bbank|"
                 r"economist|financ|stock|conglomerate|retailer|industrialist|tycoon|magnate"),
+    # crime and justice: murders, disappearances, fraud, trials. Terrorism, war and assassinations
+    # of politicians stay with politics.
+    ("crime", r"murder|homicide|filicide|infanticide|parricide|anti-drug|drug traffick|narco|\bkillings?\b|killing of|\bkiller\b|serial|kidnap|abduct|disappearance|"
+              r"stabbing|(?<!military )shooting|\bshooter|robbery|heist|\btheft|fraud|\bscam|ponzi|embezzl|"
+              r"brib|gangster|mobster|\bmafia|cartel|drug lord|trafficker|\bcrime|criminal|convicted|sentenced|"
+              r"\btrial\b|court case|lawsuit|legal case|\bprison|inmate|death row|\bcult\b|true crime"),
     ("health", r"physician|disease|disorder|syndrome|medication|\bdrug\b|virus|infection|medical|surgeon|"
                r"pandemic|epidemic|vaccine"),
     ("science", r"scientist|physicist|chemist|biologist|astronom|mathematician|species|genus|planet|asteroid|"
                 r"spacecraft|space probe|chemical element|mineral|volcano\b|geolog"),
     ("life", r"\bchef|food|dish\b|cuisine|drink|beverage|restaurant|fashion|\bcar\b|automobile|vehicle|airline|"
              r"airport|hotel|holiday|festival|\bdog\b|\bcat\b|\bbrand\b|retail"),
-    # crime and justice: murders, disappearances, fraud, trials. Terrorism, war and assassinations
-    # of politicians stay with politics.
-    ("crime", r"murder|homicide|\bkilling\b|killing of|\bkiller\b|serial|kidnap|abduct|disappearance|"
-              r"stabbing|(?<!military )shooting|\bshooter|robbery|heist|\btheft|fraud|\bscam|ponzi|embezzl|"
-              r"brib|gangster|mobster|\bmafia|cartel|drug lord|trafficker|\bcrime|criminal|convicted|sentenced|"
-              r"\btrial\b|court case|lawsuit|legal case|\bprison|inmate|death row|\bcult\b|true crime"),
     ("politics", r"far-right|far-left|nationalist|militant|extremist|insurgen|separatist|armed conflict|"
                  r"\bconflict\b|invasion|ceasefire"),
     ("civilization", r"historian|philosopher|relig|saint|church|bishop|\bpope|activist|human rights|indigenous|"
@@ -120,6 +123,8 @@ def domain_from_desc(desc):
             # laws, campaigns and groups *about* pornography are policy and society, not adult content
             if d == "adult" and NOT_ADULT.search(desc):
                 continue
+            if d == "disaster" and NOT_DISASTER.search(desc):
+                continue
             # killings of political figures and terrorist attacks are politics, not crime
             if d == "crime" and NOT_CRIME.search(desc):
                 continue
@@ -127,20 +132,47 @@ def domain_from_desc(desc):
     return None
 
 
+# a country, city or region: not one of the domains, whatever its article links to
+PLACE = re.compile(r"^(sovereign )?(country|city|town|village|capital|state|province|region|island|municipality|"
+                   r"county|district|archipelago)\b|\b(country|city|capital|town|state|province|island|region) (in|of)\b|"
+                   r"most populous city", re.I)
+# a film, series, album or game: entertainment, even when its subject is history or war
+MEDIA_WORK = re.compile(r"\b(film|television series|tv series|miniseries|sitcom|soap opera|album|song|video game|"
+                        r"novel|musical|web series|anime|manga|documentary)\b", re.I)
+# websites, apps and services people use every day: they are habits, not happenings, so they only
+# count in summaries when clearly above their usual level
+DEST_TITLES = {"Google", "Wikipedia", "Internet", "Wiki", "YouTube", "Main_Page", "Amazon_(company)"}
+DESTINATION = re.compile(r"website|web site|search engine|web browser|\bbrowser\b|chatbot|video.sharing|social media|"
+                         r"social network|networking service|email service|webmail|messaging|encyclopedia|"
+                         r"streaming (service|platform)|operating system|office (suite|software)|\bsoftware\b|\bapp\b|"
+                         r"platform|file.sharing|file hosting|search|translation service|online (service|marketplace)", re.I)
+
+
+def is_destination(article, desc):
+    return article in DEST_TITLES or bool(desc and DESTINATION.search(desc))
+
+
 def classify(topics, desc=None, article=None):
     """-> (domain, how): how is 'model', 'description', 'model (broad)' or 'list'."""
     if article in ADULT_TITLES:      # exact titles only: "XXX (2002 film)" is an action film
         return "adult", "list"
     by_desc = domain_from_desc(desc)
-    # exclusions, disasters and crimes are named plainly in descriptions, and the topic model has
-    # no topic for them, so the description decides first
-    if by_desc in EXCLUDED or by_desc in ("disaster", "crime"):
+    is_person = any(t in ("Culture.Biography.Biography*", "Culture.Biography.Women") and s >= 0.4 for t, s in topics)
+    if by_desc in EXCLUDED:
+        return by_desc, "description"
+    # a disaster film or a crime drama is a film
+    if not is_person and desc and MEDIA_WORK.search(desc) and not re.search(r"\b(19|20)\d\d (killing|murder|shooting|attack)", desc):
+        return "entertainment", "description"
+    # disasters and crimes are named plainly in descriptions, and the topic model has no topic for
+    # them, so the description decides first
+    if by_desc in ("disaster", "crime"):
         return by_desc, "description"
     # for people, the description names their occupation, which says more than the topics
     # their article links to (an actress who campaigns on social issues is still an actress)
-    is_person = any(t in ("Culture.Biography.Biography*", "Culture.Biography.Women") and s >= 0.4 for t, s in topics)
     if is_person and by_desc:
         return by_desc, "description"
+    if not is_person and desc and PLACE.search(desc):
+        return "places", "description"
     d = domain_of(topics)
     if d in TOPIC_DOMAIN.values() and _specific(topics):
         return d, "model"

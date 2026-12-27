@@ -379,8 +379,10 @@ function noEvent(t, p) {
   // Current events lists deaths on a separate page, so a death is read from the article's description
   const m = /[–-]\s*(\d{4})\)?\s*$/.exec(t.description || '');
   const died = m && +m[1] >= +p.start.slice(0, 4) && +m[1] <= +p.end.slice(0, 4);
-  return died ? `逝世（条目描述的卒年是 ${m[1]} 年）。新闻记录把逝世列在另一页，这里没有对应的句子。`
-              : '新闻记录里没有对应的事件。影视上映、名人、网络话题通常不会被记录。';
+  if (died) return `逝世（条目描述的卒年是 ${m[1]} 年）。新闻记录把逝世列在另一页，这里没有对应的句子。`;
+  return t.videos && t.videos.length
+    ? '新闻记录里没有对应的句子。下面的相关视频，可能说明了它为什么升温。'
+    : '新闻记录里没有对应的句子，原因还不清楚。影视、名人、网络话题通常不会被新闻记录收录。';
 }
 function thingEl(t, p) {
   const seen = new Set([t.title]);

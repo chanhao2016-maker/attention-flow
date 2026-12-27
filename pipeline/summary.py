@@ -4,9 +4,10 @@ Definitions (also in README.md):
 
 WHAT IS SHOWN   per domain, the things with the most views in the period (weight on where most
                 attention went), each marked "rising" (at least twice its usual level) or "steady".
-                A steady thing is shown only when Current events links it to news in the period; the
-                others are habits (YouTube, ChatGPT) or evergreen subjects (Chernobyl) and are only
-                named in a separate "evergreen" line.
+                A steady thing is shown only when Current events links it to news in the period, and
+                never when it is a website, app or service (ChatGPT, YouTube: news about them is about
+                the company, while their views are people using them). The others are only named in a
+                separate "evergreen" line. Name lists (Deaths in 2022, List of ...) are left out.
                 Candidates per month: the 300 most viewed articles, the 150 most viewed rising ones, and
                 each domain's 20 most viewed (so small domains such as health are not crowded out).
 RISING     An article is rising in a month when its views that month are at least twice its usual
@@ -45,7 +46,7 @@ from datetime import date, timedelta
 import numpy as np
 import pyarrow as pa
 
-from domains import DOMAINS, EXCLUDED
+from domains import DOMAINS, EXCLUDED, is_destination
 
 try:
     from opencc import OpenCC
@@ -131,6 +132,17 @@ def words(article):
     return {w for w in re.findall(r"[^\W\d_]{4,}", base) if w not in COMMON}
 
 
+LISTS = re.compile(r"^(Lists?_of_|Deaths_in_|Timeline_of_|\d{4}_in_)")
+
+
+def norm_title(article):
+    """'Punch_(monkey)' and 'Punch_the_Monkey' -> 'punch monkey'; 'explosions' -> 'explosion'."""
+    t = re.sub(r"[()_,:]", " ", article.lower())
+    w = [x[:-1] if len(x) > 3 and x.endswith("s") and not x.endswith("ss") else x
+         for x in t.split() if x not in ("the", "a", "an", "of")]
+    return " ".join(w)
+
+
 class Union:
     def __init__(self, items):
         self.p = {i: i for i in items}
@@ -147,8 +159,11 @@ class Union:
 
 def month_things(con):
     """-> {month: [thing]}, thing = {title, members [(article, views)], views, lift, domain}"""
-    rising = q(con, "SELECT m, article, v, lift, ndays FROM rising ORDER BY m, v DESC")
+    # name lists ("Deaths in 2022", "List of ... films") are reference pages, not things that happened
+    rising = [r for r in q(con, "SELECT m, article, v, lift, ndays FROM rising ORDER BY m, v DESC")
+              if not LISTS.match(r["article"])]
     domain = dict(con.execute("SELECT article, domain FROM article_domain").fetchall())
+    descs = dict(con.execute("SELECT article, description FROM article_domain").fetchall())
     auto = {r[0] for r in con.execute("SELECT article FROM automated").fetchall()}
     by_m = defaultdict(list)
     for r in rising:
@@ -192,18 +207,31 @@ def month_things(con):
                 group = group + [s]
             for a in group[1:]:
                 u.join(a, group[0])
+        # the same subject under two titles: "Punch (monkey)" and "Punch the Monkey"
+        by_norm = defaultdict(list)
+        for a in arts:
+            by_norm[norm_title(a)].append(a)
+        for group in by_norm.values():
+            for a in group[1:]:
+                u.join(a, group[0])
         # sentences linking both / shared name words, each confirmed by daily views moving together
         idx = {a: i for i, a in enumerate(arts)}
         mat = np.array([[series[(m, a)].get(d, 0) for d in range(1, 32)] for a in arts], dtype=float)
         with np.errstate(invalid="ignore", divide="ignore"):
             cc = np.nan_to_num(np.corrcoef(mat)) if len(arts) > 1 else np.ones((1, 1))
         ndays = {r["article"]: r["ndays"] for r in rows}
+        lift = {r["article"]: r["lift"] for r in rows}
         ii, jj = np.where(np.triu(cc, 1) >= 0.8)          # only pairs that move together are checked
         for i, j in zip(ii, jj):
             a, b = arts[i], arts[j]
             if frozenset((a, b)) in co.get(m, ()):
                 u.join(a, b)
             elif cc[i, j] >= 0.9 and ndays[a] >= 3 and ndays[b] >= 3 and words(a) & words(b):
+                u.join(a, b)
+            # same domain, both well above usual, and the same day of peak: one burst of attention
+            # (the shadow libraries on 17 December 2026)
+            elif (cc[i, j] >= 0.95 and lift[a] >= 3 and lift[b] >= 3 and domain.get(a) in DOMAINS
+                  and domain.get(a) == domain.get(b) and int(mat[i].argmax()) == int(mat[j].argmax())):
                 u.join(a, b)
         groups = defaultdict(list)
         for r in rows:
@@ -225,6 +253,8 @@ def month_things(con):
             in_dom = [(d, v) for d, v in ranked if d in DOMAINS]
             if waiting > sum(votes.values()):
                 dom = "unclassified"
+            elif ranked and ranked[0][0] not in DOMAINS and ranked[0][1] > sum(v for _, v in in_dom):
+                dom = "other"           # mostly a place or a person outside the domains (New York City)
             elif in_dom:
                 dom = in_dom[0][0]
             else:
@@ -234,7 +264,8 @@ def month_things(con):
             usual = sum(r["v"] / r["lift"] for r in g)          # the members' usual level, summed
             things.append({"title": title, "members": [(r["article"], r["v"]) for r in g],
                            "views": sum(r["v"] for r in g), "usual": usual,
-                           "lift": sum(r["v"] for r in g) / usual, "domain": dom})
+                           "lift": sum(r["v"] for r in g) / usual, "domain": dom,
+                           "dest": is_destination(g[0]["article"], descs.get(g[0]["article"]))})
         out[m] = sorted(things, key=lambda t: -t["views"])
     return out
 
@@ -270,7 +301,7 @@ def period_things(p, by_month):
     acc = {}
     for m in p["months"]:
         for t in by_month.get(m, []):
-            a = acc.setdefault(t["title"], {"title": t["title"], "members": {}, "views": 0, "usual": 0,
+            a = acc.setdefault(t["title"], {"title": t["title"], "members": {}, "views": 0, "usual": 0, "dest": t["dest"],
                                             "domain": t["domain"], "peak": (0, m)})
             a["views"] += t["views"]
             a["usual"] += t["usual"]
@@ -392,7 +423,7 @@ def build_summary(con, site_dir, raw_dir, latest):
         for t in period_things(p, by_month):
             # a steady thing with no news in the period is a habit (YouTube, ChatGPT) or an evergreen
             # subject (Chernobyl, Cleopatra), not something happening: it is listed apart
-            if t["lift"] < 2 and not any((m, a) in news_ma for m in p["months"] for a, _ in t["members"][:5]):
+            if t["lift"] < 2 and (t["dest"] or not any((m, a) in news_ma for m in p["months"] for a, _ in t["members"][:5])):
                 if len(evergreen[t["domain"]]) < 5:
                     evergreen[t["domain"]].append(name(t["title"]))
                 continue
